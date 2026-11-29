@@ -209,9 +209,10 @@ try {
     if (-not (Test-Path $SignTool)) { throw "signtool.exe not found at $SignTool" }
     if (-not (Test-Path $Inf2Cat)) { throw "Inf2Cat.exe not found at $Inf2Cat" }
 
-    # 1. Build kernel driver and ASIO DLLs + test hosts
+    # 1. Build kernel driver, ASIO DLLs + test hosts, and VM verification tools
     Invoke-CheckedCmd -CommandLine "`"$RepoRoot\driver\build_driver.cmd`"" -Description 'Build ds_orca_uac2.sys (x64 WDM)'
     Invoke-CheckedCmd -CommandLine "`"$RepoRoot\asio\build_asio.cmd`"" -Description 'Build dual-arch ASIO DLLs and asio_host_test'
+    Invoke-CheckedCmd -CommandLine "`"$RepoRoot\tests\build_vm_tools.cmd`"" -Description 'Build wasapi_player64.exe (Win 8.1 x64)'
 
     # 2. Build and run C11 core unit tests (x64 and x86)
     foreach ($arch in @('x64', 'x86')) {
@@ -224,13 +225,14 @@ try {
         Invoke-CheckedExe -ExePath $coreExe -Arguments @() -Description "Run test_core$suffix.exe"
     }
 
-    # 3. Run ASIO unit compliance tests (x64 and x86)
+    # 3. Run ASIO unit compliance tests (x64 and x86) and WASAPI player self-test
     $asioDll64 = Join-Path $RepoRoot 'build\x64\Release\ds_orca_asio64.dll'
     $asioDll32 = Join-Path $RepoRoot 'build\Win32\Release\ds_orca_asio32.dll'
     $sysPath = Join-Path $RepoRoot 'build\x64\Release\ds_orca_uac2.sys'
 
     Invoke-CheckedExe -ExePath (Join-Path $RepoRoot 'build\asio_host_test64.exe') -Arguments @('--unit', '--dll', $asioDll64) -Description 'Run asio_host_test64 --unit'
     Invoke-CheckedExe -ExePath (Join-Path $RepoRoot 'build\asio_host_test32.exe') -Arguments @('--unit', '--dll', $asioDll32) -Description 'Run asio_host_test32 --unit'
+    Invoke-CheckedExe -ExePath (Join-Path $RepoRoot 'build\wasapi_player64.exe') -Arguments @('--self-test') -Description 'Run wasapi_player64 --self-test'
 
     # 4. Static Windows 8.1 PE import & subsystem audit
     $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
