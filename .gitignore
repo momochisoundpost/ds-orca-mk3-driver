@@ -1,0 +1,17 @@
+.worktrees/
+.superpowers/
+build/
+dist/
+.tools/
+*.iso
+*.pfx
+*.obj
+*.pdb
+*.tlog
+*.log
+*.exp
+*.lib
+*.sys
+*.dll
+*.exe
+*.cat
