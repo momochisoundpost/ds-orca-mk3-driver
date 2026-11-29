@@ -40,7 +40,7 @@ if exist "%SYS32%\ds_orca_asio32.dll" (
 
 echo Enumerating Driver Store packages via pnputil -e...
 set "FOUND_INF=0"
-for /f "tokens=*" %%L in ('"%PNPUTIL_EXE%" -e 2^>nul ^| findstr /i "\.inf"') do (
+for /f "tokens=*" %%L in ('"%PNPUTIL_EXE%" -e 2^>nul ^| findstr /i \.inf') do (
     for %%T in (%%L) do (
         if /i "%%~xT"==".inf" (
             set "OEM_INF=%%~nxT"
@@ -50,6 +50,10 @@ for /f "tokens=*" %%L in ('"%PNPUTIL_EXE%" -e 2^>nul ^| findstr /i "\.inf"') do 
                     set "FOUND_INF=1"
                     echo Removing driver package !OEM_INF! via pnputil -f -d...
                     "%PNPUTIL_EXE%" -f -d "!OEM_INF!"
+                    set "DEL_RC=!ERRORLEVEL!"
+                    if not "!DEL_RC!"=="0" (
+                        echo [WARN] pnputil -f -d "!OEM_INF!" failed with exit code !DEL_RC!.
+                    )
                 )
             )
         )

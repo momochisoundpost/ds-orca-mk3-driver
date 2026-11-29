@@ -263,10 +263,84 @@ function Wait-DsOrcaPnpReady {
         foreach ($dev in $lastState.All) {
             Write-Log -Message ("  DeviceID={0} Service={1} Status={2} ConfigMgrErr={3} Name={4}" -f $dev.DeviceID, $dev.Service, $dev.Status, $dev.ConfigManagerErrorCode, $dev.Name) -Level 'ERROR' -Color Red
         }
+        throw "PnP verification failed: expected MI_00 -> ds_orca_uac2 and MI_03 -> HidUsb with Status=OK."
     } else {
         Write-Log -Message "  No USB\VID_0D8C&PID_0270 Win32_PnPEntity instances found. Check VMware USB passthrough." -Level 'ERROR' -Color Red
+        throw "PnP verification failed: DS-ORCA MK3 USB device (USB\VID_0D8C&PID_0270) is not attached to the VM. Connect the USB device in VMware Removable Devices and retry."
     }
-    throw "PnP verification failed: expected MI_00 -> ds_orca_uac2 and MI_03 -> HidUsb with Status=OK."
+}
+
+function Clear-PreExistingDriverPackages {
+    Write-Log -Message "==> Checking pnputil -e for previously published DS-ORCA / Dolphin Sound packages..." -Level 'STEP' -Color Cyan
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $pnpLines = @()
+    try {
+        $rawPnp = & pnputil.exe -e 2>&1
+        if ($null -ne $rawPnp) {
+            foreach ($item in $rawPnp) {
+                $pnpLines += $item.ToString()
+            }
+        }
+    }
+    finally {
+        $ErrorActionPreference = $prevPref
+    }
+
+    $matchingOems = New-Object System.Collections.Generic.List[string]
+    $currentOem = $null
+    $currentBlockMatches = $false
+    foreach ($ln in $pnpLines) {
+        if ($ln -match '^\s*$') {
+            if ($currentOem -and $currentBlockMatches -and -not $matchingOems.Contains($currentOem)) {
+                $matchingOems.Add($currentOem)
+            }
+            $currentOem = $null
+            $currentBlockMatches = $false
+            continue
+        }
+        if ($ln -match '(oem\d+\.inf)') {
+            if ($currentOem -and $currentBlockMatches -and -not $matchingOems.Contains($currentOem)) {
+                $matchingOems.Add($currentOem)
+            }
+            $currentOem = $matches[1].ToLowerInvariant()
+            $currentBlockMatches = $false
+        }
+        if ($ln -match 'Dolphin Sound|DS-ORCA|ds_orca_uac2') {
+            $currentBlockMatches = $true
+        }
+    }
+    if ($currentOem -and $currentBlockMatches -and -not $matchingOems.Contains($currentOem)) {
+        $matchingOems.Add($currentOem)
+    }
+
+    $infDir = Join-Path $env:SystemRoot 'INF'
+    if (Test-Path -LiteralPath $infDir) {
+        $infMatches = @(Get-ChildItem -LiteralPath $infDir -Filter 'oem*.inf' -File -ErrorAction SilentlyContinue |
+            Select-String -Pattern 'ds_orca_uac2\.sys|Dolphin Sound' -List -ErrorAction SilentlyContinue)
+        foreach ($m in $infMatches) {
+            $oemName = $m.Filename.ToLowerInvariant()
+            if (-not $matchingOems.Contains($oemName)) {
+                $matchingOems.Add($oemName)
+            }
+        }
+    }
+
+    if ($matchingOems.Count -eq 0) {
+        Write-Log -Message "[INFO] No pre-existing DS-ORCA / Dolphin Sound OEM packages found in Driver Store." -Level 'INFO'
+        return
+    }
+
+    Write-Log -Message ("Pre-existing DS-ORCA / Dolphin Sound Driver Store package(s) found: {0}; uninstalling via pnputil -f -d..." -f ($matchingOems -join ', ')) -Level 'INFO' -Color Yellow
+    foreach ($oem in $matchingOems) {
+        $del = Invoke-NativeLogged -FilePath 'pnputil.exe' -Arguments @('-f', '-d', $oem) -Description "Pre-uninstall existing Driver Store package $oem" -AllowNonZero
+        if ($del.ExitCode -ne 0) {
+            Write-Log -Message "[WARN] pnputil -f -d $oem exited with code $($del.ExitCode)." -Level 'WARN' -Color Yellow
+        } else {
+            Write-Log -Message "[PASS] Pre-uninstalled existing OEM package $oem" -Level 'PASS' -Color Green
+        }
+    }
+    Start-Sleep -Seconds 3
 }
 
 function Wait-WasapiEndpointsActive {
@@ -469,6 +543,9 @@ try {
     }
 
     $staged = Stage-VerificationFiles -SrcRoot $SourceRoot -DstStageDir $StageDir
+
+    # 0. Pre-uninstall any previously published DS-ORCA / Dolphin Sound OEM package so fresh DriverVer 1.0.0.0 .sys is always installed
+    Clear-PreExistingDriverPackages
 
     # 1. Offline Install & PnP Check
     Invoke-BatchLogged -BatchPath $staged.InstallBat -WorkingDirectory $staged.DistDir -Description 'Run offline install.bat' | Out-Null

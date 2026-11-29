@@ -19,6 +19,8 @@ set "SYS32=%SystemRoot%\SysWOW64"
 
 set "PNPUTIL_EXE=pnputil.exe"
 if exist "%SYS64%\pnputil.exe" set "PNPUTIL_EXE=%SYS64%\pnputil.exe"
+set "BCDEDIT_EXE=bcdedit.exe"
+if exist "%SYS64%\bcdedit.exe" set "BCDEDIT_EXE=%SYS64%\bcdedit.exe"
 
 rem Verify required package files exist
 for %%F in (
@@ -37,7 +39,7 @@ for %%F in (
 
 rem 2. Query bcdedit for testsigning status (warn clearly if not Yes)
 set "TS_ENABLED=0"
-for /f "tokens=1,2*" %%A in ('bcdedit /enum {current} 2^>nul ^| findstr /i "testsigning"') do (
+for /f "tokens=1,2*" %%A in ('"%BCDEDIT_EXE%" /enum {current} 2^>nul ^| findstr /i testsigning') do (
     if /i "%%B"=="Yes" set "TS_ENABLED=1"
 )
 if "%TS_ENABLED%"=="0" (
@@ -68,12 +70,47 @@ rem 4. Install PnP driver package using Windows 8.1+ compatible pnputil flags
 echo Installing WDM UAC2 driver package via pnputil -i -a...
 "%PNPUTIL_EXE%" -i -a "%PKG_DIR%\ds_orca_uac2.inf"
 set "PNP_RC=%ERRORLEVEL%"
+if "%PNP_RC%"=="0" goto :pnp_ok
 if "%PNP_RC%"=="3010" (
     echo [WARN] pnputil reported reboot required ^(exit code 3010^).
-) else if not "%PNP_RC%"=="0" (
-    echo [ERROR] pnputil -i -a failed with exit code %PNP_RC%. 1>&2
-    exit /b %PNP_RC%
+    goto :pnp_ok
 )
+if "%PNP_RC%"=="259" (
+    echo [INFO] pnputil -i -a returned 259; ensuring package is staged via pnputil -a...
+    "%PNPUTIL_EXE%" -a "%PKG_DIR%\ds_orca_uac2.inf"
+    set "PNP_STAGE_RC=!ERRORLEVEL!"
+    if "!PNP_STAGE_RC!"=="0" (
+        echo [OK] Driver package staged or already up to date ^(re-plug device if not yet attached^).
+        goto :pnp_ok
+    )
+    if "!PNP_STAGE_RC!"=="3010" (
+        echo [WARN] pnputil -a reported reboot required ^(exit code 3010^).
+        echo [OK] Driver package staged or already up to date ^(re-plug device if not yet attached^).
+        goto :pnp_ok
+    )
+    set "EXISTING_OEM_INF="
+    for %%I in ("%SystemRoot%\INF\oem*.inf") do (
+        if not defined EXISTING_OEM_INF (
+            findstr /i /c:"ds_orca_uac2.sys" "%%~I" >nul 2>&1
+            if not errorlevel 1 set "EXISTING_OEM_INF=%%~nxI"
+        )
+    )
+    if "!PNP_STAGE_RC!"=="259" if defined EXISTING_OEM_INF (
+        echo [OK] Driver package staged or already up to date ^(re-plug device if not yet attached^).
+        goto :pnp_ok
+    )
+    if defined EXISTING_OEM_INF (
+        echo [WARN] pnputil -a returned !PNP_STAGE_RC!, but existing package !EXISTING_OEM_INF! is present.
+        echo [OK] Driver package staged or already up to date ^(re-plug device if not yet attached^).
+        goto :pnp_ok
+    )
+    echo [ERROR] pnputil -i -a returned 259, pnputil -a failed with exit code !PNP_STAGE_RC!, and no existing oem*.inf for ds_orca_uac2.sys was found. 1>&2
+    exit /b !PNP_STAGE_RC!
+)
+echo [ERROR] pnputil -i -a failed with exit code %PNP_RC%. 1>&2
+exit /b %PNP_RC%
+
+:pnp_ok
 
 rem 5. Copy and register 64-bit and 32-bit ASIO COM DLLs
 echo Installing 64-bit ASIO DLL to %SYS64%\ds_orca_asio64.dll...
