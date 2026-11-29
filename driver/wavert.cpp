@@ -42,17 +42,19 @@ extern "C" ULONG DsOrcaTopologyDbKsToQ15(
 static VOID DsOrcaApplySoftGainS32(
     _Inout_updates_(Frames * 2) INT32* Interleaved,
     _In_ ULONG Frames,
+    _In_ BOOLEAN ApplyMute,
     _In_ BOOLEAN Muted,
+    _In_ BOOLEAN ApplyVol,
     _In_reads_(2) const ULONG GainQ15[2]
     )
 {
     ULONG i;
 
-    if (Muted) {
+    if (ApplyMute && Muted) {
         RtlZeroMemory(Interleaved, Frames * 2u * sizeof(INT32));
         return;
     }
-    if (GainQ15[0] >= 32768u && GainQ15[1] >= 32768u) {
+    if (!ApplyVol || (GainQ15[0] >= 32768u && GainQ15[1] >= 32768u)) {
         return;
     }
 
@@ -534,11 +536,13 @@ extern "C" VOID DsOrcaMixerPullRenderFrames(
             rSlot->TotalConsumedBytes += (ULONG64)consumedBytes;
             DsOrcaRecordPendingWaveRtRender(rSlot, chunk, consumedBytes);
 
-            if (mixer->Topology.UseSoftPlaybackGain) {
+            if (mixer->Topology.UseSoftPlaybackVol || mixer->Topology.UseSoftPlaybackMute) {
                 DsOrcaApplySoftGainS32(
                     mixer->RenderWdmOutScratch,
                     chunk,
+                    mixer->Topology.UseSoftPlaybackMute,
                     mixer->Topology.PlaybackMuted,
+                    mixer->Topology.UseSoftPlaybackVol,
                     mixer->Topology.PlaybackSoftGainQ15);
             }
         }
@@ -672,11 +676,13 @@ extern "C" VOID DsOrcaMixerPushCaptureFrames(
                 DSORCA_MIXER_SCRATCH_FRAMES);
 
             if (produced > 0u) {
-                if (mixer->Topology.UseSoftCaptureGain) {
+                if (mixer->Topology.UseSoftCaptureVol || mixer->Topology.UseSoftCaptureMute) {
                     DsOrcaApplySoftGainS32(
                         mixer->CaptureWdmOutScratch,
                         (ULONG)produced,
+                        mixer->Topology.UseSoftCaptureMute,
                         mixer->Topology.CaptureMuted,
+                        mixer->Topology.UseSoftCaptureVol,
                         mixer->Topology.CaptureSoftGainQ15);
                 }
                 DsOrcaWriteCyclicWaveRtFrames(cSlot, mixer->CaptureWdmOutScratch, (ULONG)produced);
@@ -931,7 +937,9 @@ static BOOLEAN DsOrcaParseWaveFormat(
         *OutValidBits = wfx->wBitsPerSample;
     } else if (wfx->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
         const WAVEFORMATEXTENSIBLE* wfxt;
-        if (DataFormat->FormatSize < sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE) ||
+        ULONG_PTR wfxOffset = (ULONG_PTR)((const UCHAR*)wfx - (const UCHAR*)DataFormat);
+        if (wfxOffset > DataFormat->FormatSize ||
+            (DataFormat->FormatSize - wfxOffset) < sizeof(WAVEFORMATEXTENSIBLE) ||
             wfx->cbSize < (sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX))) {
             return FALSE;
         }
@@ -1100,6 +1108,8 @@ public:
     IMP_IMiniportWaveRTStreamNotification;
 };
 
+#define DSORCA_MAX_WAVERT_BUFFER_BYTES (16u * 1024u * 1024u)
+
 NTSTATUS CDsOrcaWaveRtStream::AllocateBufferInternal(
     _In_ ULONG NotificationCount,
     _In_ ULONG RequestedSize,
@@ -1111,7 +1121,8 @@ NTSTATUS CDsOrcaWaveRtStream::AllocateBufferInternal(
 {
     PDSORCA_ENGINE_MIXER mixer = &m_DevExt->Mixer;
     PDSORCA_WAVERT_SLOT slot = m_IsCapture ? &mixer->WaveRtCapture : &mixer->WaveRtRender;
-    ULONG align;
+    ULONGLONG align64;
+    ULONGLONG actual64;
     ULONG actual;
     PHYSICAL_ADDRESS highAddr;
     PMDL mdl;
@@ -1127,18 +1138,27 @@ NTSTATUS CDsOrcaWaveRtStream::AllocateBufferInternal(
     *OffsetFromFirstPage = 0u;
     *CacheType = MmCached;
 
-    if (m_PortStream == NULL || RequestedSize == 0u || m_OwnedMdl != NULL) {
+    if (m_PortStream == NULL || m_OwnedMdl != NULL) {
         return STATUS_INVALID_DEVICE_STATE;
     }
 
-    align = m_BlockAlign * ((NotificationCount > 0u) ? NotificationCount : 1u);
-    if (align == 0u) {
-        align = 8u;
-    }
-    actual = ((RequestedSize + align - 1u) / align) * align;
-    if (actual == 0u || actual > (16u * 1024u * 1024u)) {
+    if (RequestedSize == 0u || RequestedSize > DSORCA_MAX_WAVERT_BUFFER_BYTES) {
         return STATUS_INVALID_PARAMETER;
     }
+
+    align64 = (ULONGLONG)m_BlockAlign * (ULONGLONG)((NotificationCount > 0u) ? NotificationCount : 1u);
+    if (align64 == 0ULL) {
+        align64 = 8ULL;
+    }
+    if (align64 > (ULONGLONG)DSORCA_MAX_WAVERT_BUFFER_BYTES) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    actual64 = (((ULONGLONG)RequestedSize + align64 - 1ULL) / align64) * align64;
+    if (actual64 == 0ULL || actual64 > (ULONGLONG)DSORCA_MAX_WAVERT_BUFFER_BYTES) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    actual = (ULONG)actual64;
 
     highAddr.QuadPart = -1LL;
     mdl = m_PortStream->AllocatePagesForMdl(highAddr, (SIZE_T)actual);

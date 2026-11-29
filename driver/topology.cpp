@@ -389,7 +389,7 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
         LONG cachedKs;
 
         KeAcquireSpinLock(&mixer->Lock, &oldIrql);
-        useSoft = isCapture ? mixer->Topology.UseSoftCaptureGain : mixer->Topology.UseSoftPlaybackGain;
+        useSoft = isCapture ? mixer->Topology.UseSoftCaptureVol : mixer->Topology.UseSoftPlaybackVol;
         cachedKs = isCapture ? mixer->Topology.CaptureVolKs[chIdx] : mixer->Topology.PlaybackVolKs[chIdx];
         KeReleaseSpinLock(&mixer->Lock, oldIrql);
 
@@ -415,9 +415,13 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
             } else if (!DsOrcaIsDeviceDisconnectStatus(status)) {
                 KeAcquireSpinLock(&mixer->Lock, &oldIrql);
                 if (isCapture) {
-                    mixer->Topology.UseSoftCaptureGain = TRUE;
+                    mixer->Topology.UseSoftCaptureVol = TRUE;
+                    mixer->Topology.CaptureSoftGainQ15[0] = DsOrcaTopologyDbKsToQ15(mixer->Topology.CaptureVolKs[0]);
+                    mixer->Topology.CaptureSoftGainQ15[1] = DsOrcaTopologyDbKsToQ15(mixer->Topology.CaptureVolKs[1]);
                 } else {
-                    mixer->Topology.UseSoftPlaybackGain = TRUE;
+                    mixer->Topology.UseSoftPlaybackVol = TRUE;
+                    mixer->Topology.PlaybackSoftGainQ15[0] = DsOrcaTopologyDbKsToQ15(mixer->Topology.PlaybackVolKs[0]);
+                    mixer->Topology.PlaybackSoftGainQ15[1] = DsOrcaTopologyDbKsToQ15(mixer->Topology.PlaybackVolKs[1]);
                 }
                 KeReleaseSpinLock(&mixer->Lock, oldIrql);
             } else {
@@ -461,24 +465,31 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
         }
 
         KeAcquireSpinLock(&mixer->Lock, &oldIrql);
-        if (isCapture) {
-            mixer->Topology.CaptureVolKs[0] = reqKs;
-            mixer->Topology.CaptureVolKs[1] = reqKs;
-            mixer->Topology.CaptureSoftGainQ15[0] = q15;
-            mixer->Topology.CaptureSoftGainQ15[1] = q15;
-            mixer->Topology.UseSoftCaptureGain = NT_SUCCESS(hwStatus) ? FALSE : TRUE;
-        } else {
-            if (channel == -1) {
-                mixer->Topology.PlaybackVolKs[0] = reqKs;
-                mixer->Topology.PlaybackVolKs[1] = reqKs;
-                mixer->Topology.PlaybackSoftGainQ15[0] = q15;
-                mixer->Topology.PlaybackSoftGainQ15[1] = q15;
+        {
+            BOOLEAN useSoftVol = NT_SUCCESS(hwStatus) ? FALSE : TRUE;
+            ULONG effectiveQ15 = useSoftVol ? q15 : 32768u;
+            if (isCapture) {
+                mixer->Topology.CaptureVolKs[0] = reqKs;
+                mixer->Topology.CaptureVolKs[1] = reqKs;
+                mixer->Topology.CaptureSoftGainQ15[0] = effectiveQ15;
+                mixer->Topology.CaptureSoftGainQ15[1] = effectiveQ15;
+                mixer->Topology.UseSoftCaptureVol = useSoftVol;
             } else {
-                ULONG chIdx = (channel == 1) ? 1u : 0u;
-                mixer->Topology.PlaybackVolKs[chIdx] = reqKs;
-                mixer->Topology.PlaybackSoftGainQ15[chIdx] = q15;
+                if (channel == -1) {
+                    mixer->Topology.PlaybackVolKs[0] = reqKs;
+                    mixer->Topology.PlaybackVolKs[1] = reqKs;
+                    mixer->Topology.PlaybackSoftGainQ15[0] = effectiveQ15;
+                    mixer->Topology.PlaybackSoftGainQ15[1] = effectiveQ15;
+                } else {
+                    ULONG chIdx = (channel == 1) ? 1u : 0u;
+                    mixer->Topology.PlaybackVolKs[chIdx] = reqKs;
+                    mixer->Topology.PlaybackSoftGainQ15[chIdx] = effectiveQ15;
+                    if (!useSoftVol) {
+                        mixer->Topology.PlaybackSoftGainQ15[chIdx ^ 1u] = 32768u;
+                    }
+                }
+                mixer->Topology.UseSoftPlaybackVol = useSoftVol;
             }
-            mixer->Topology.UseSoftPlaybackGain = NT_SUCCESS(hwStatus) ? FALSE : TRUE;
         }
         KeReleaseSpinLock(&mixer->Lock, oldIrql);
 
@@ -557,7 +568,7 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Mute(
         BOOLEAN cachedMute;
 
         KeAcquireSpinLock(&mixer->Lock, &oldIrql);
-        useSoft = isCapture ? mixer->Topology.UseSoftCaptureGain : mixer->Topology.UseSoftPlaybackGain;
+        useSoft = isCapture ? mixer->Topology.UseSoftCaptureMute : mixer->Topology.UseSoftPlaybackMute;
         cachedMute = isCapture ? mixer->Topology.CaptureMuted : mixer->Topology.PlaybackMuted;
         KeReleaseSpinLock(&mixer->Lock, oldIrql);
 
@@ -577,9 +588,9 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Mute(
             } else if (!DsOrcaIsDeviceDisconnectStatus(status)) {
                 KeAcquireSpinLock(&mixer->Lock, &oldIrql);
                 if (isCapture) {
-                    mixer->Topology.UseSoftCaptureGain = TRUE;
+                    mixer->Topology.UseSoftCaptureMute = TRUE;
                 } else {
-                    mixer->Topology.UseSoftPlaybackGain = TRUE;
+                    mixer->Topology.UseSoftPlaybackMute = TRUE;
                 }
                 KeReleaseSpinLock(&mixer->Lock, oldIrql);
             } else {
@@ -608,14 +619,10 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Mute(
         KeAcquireSpinLock(&mixer->Lock, &oldIrql);
         if (isCapture) {
             mixer->Topology.CaptureMuted = mute;
-            if (!NT_SUCCESS(hwStatus)) {
-                mixer->Topology.UseSoftCaptureGain = TRUE;
-            }
+            mixer->Topology.UseSoftCaptureMute = NT_SUCCESS(hwStatus) ? FALSE : TRUE;
         } else {
             mixer->Topology.PlaybackMuted = mute;
-            if (!NT_SUCCESS(hwStatus)) {
-                mixer->Topology.UseSoftPlaybackGain = TRUE;
-            }
+            mixer->Topology.UseSoftPlaybackMute = NT_SUCCESS(hwStatus) ? FALSE : TRUE;
         }
         KeReleaseSpinLock(&mixer->Lock, oldIrql);
 

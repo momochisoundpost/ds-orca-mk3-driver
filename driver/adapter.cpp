@@ -269,32 +269,20 @@ static BOOLEAN DsOrcaIsAsioCreatePath(
     _In_opt_ PCUNICODE_STRING FileName
     )
 {
-    static const WCHAR kSuffix[] = DSORCA_ASIO_DEVICE_SUFFIX; /* L"\\asio" */
-    static const WCHAR kBare[]   = DSORCA_ASIO_REF_STRING;    /* L"asio"  */
-    USHORT suffixBytes = (USHORT)(sizeof(kSuffix) - sizeof(WCHAR));
-    USHORT bareBytes   = (USHORT)(sizeof(kBare) - sizeof(WCHAR));
-    UNICODE_STRING tail;
     UNICODE_STRING target;
 
     if (FileName == NULL || FileName->Buffer == NULL) {
         return FALSE;
     }
 
-    if (FileName->Length >= suffixBytes) {
-        tail.Buffer = (PWCH)((PUCHAR)FileName->Buffer + (FileName->Length - suffixBytes));
-        tail.Length = suffixBytes;
-        tail.MaximumLength = suffixBytes;
-        RtlInitUnicodeString(&target, kSuffix);
-        if (RtlEqualUnicodeString(&tail, &target, TRUE)) {
-            return TRUE;
-        }
+    RtlInitUnicodeString(&target, DSORCA_ASIO_DEVICE_SUFFIX); /* L"\\asio" */
+    if (RtlEqualUnicodeString(FileName, &target, TRUE)) {
+        return TRUE;
     }
 
-    if (FileName->Length == bareBytes) {
-        RtlInitUnicodeString(&target, kBare);
-        if (RtlEqualUnicodeString(FileName, &target, TRUE)) {
-            return TRUE;
-        }
+    RtlInitUnicodeString(&target, DSORCA_ASIO_REF_STRING);    /* L"asio"  */
+    if (RtlEqualUnicodeString(FileName, &target, TRUE)) {
+        return TRUE;
     }
 
     return FALSE;
@@ -329,6 +317,10 @@ static NTSTATUS DsOrcaCreateDispatch(
 {
     PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
     PFILE_OBJECT fileObj = irpSp->FileObject;
+
+    if (fileObj != NULL && DsOrcaIsAsioFileObject(fileObj->RelatedFileObject)) {
+        return DsOrcaCompleteIrp(Irp, STATUS_OBJECT_PATH_NOT_FOUND, 0u);
+    }
 
     if (fileObj != NULL && DsOrcaIsAsioCreatePath(&fileObj->FileName)) {
         PDSORCA_DEVICE_EXT devExt = DsOrcaLookupAndRefDeviceExt(DeviceObject);

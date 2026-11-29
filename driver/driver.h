@@ -279,8 +279,10 @@ typedef struct _DSORCA_WAVERT_SLOT {
 } DSORCA_WAVERT_SLOT, *PDSORCA_WAVERT_SLOT;
 
 typedef struct _DSORCA_TOPOLOGY_STATE {
-    BOOLEAN UseSoftPlaybackGain;
-    BOOLEAN UseSoftCaptureGain;
+    BOOLEAN UseSoftPlaybackVol;
+    BOOLEAN UseSoftPlaybackMute;
+    BOOLEAN UseSoftCaptureVol;
+    BOOLEAN UseSoftCaptureMute;
     BOOLEAN PlaybackMuted;
     BOOLEAN CaptureMuted;
     LONG    PlaybackVolKs[2];
