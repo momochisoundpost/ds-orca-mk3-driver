@@ -232,6 +232,11 @@ typedef struct _DSORCA_ASIO_SLOT {
     volatile LONG         Active;
     volatile LONG         BuffersPrepared;
     volatile LONG         ClientOpen;
+    volatile LONG         SurpriseRemoved;
+    BOOLEAN               Initialized;
+    BOOLEAN               StreamAcquired;
+    KMUTEX                Mutex;
+    PFILE_OBJECT          OwningFileObject;
     ULONG                 BufferSamples;
     ULONG                 FrameCursor;
     ULONG                 KernelHalf;

@@ -27,6 +27,7 @@ cl %CFLAGS% /Fo"%OBJ_DIR%\mixer_src.obj" "%REPO_ROOT%\core\mixer_src.c" || goto 
 cl %CFLAGS% /Fo"%OBJ_DIR%\usb_uac2.obj" "%REPO_ROOT%\driver\usb_uac2.c" || goto :fail
 cl %CFLAGS% /Fo"%OBJ_DIR%\usb_isoch.obj" "%REPO_ROOT%\driver\usb_isoch.c" || goto :fail
 cl %CPPFLAGS% /Fo"%OBJ_DIR%\adapter.obj" "%REPO_ROOT%\driver\adapter.cpp" || goto :fail
+cl %CPPFLAGS% /Fo"%OBJ_DIR%\asio_iface.obj" "%REPO_ROOT%\driver\asio_iface.cpp" || goto :fail
 cl %CPPFLAGS% /Fo"%OBJ_DIR%\wavert.obj" "%REPO_ROOT%\driver\wavert.cpp" || goto :fail
 cl %CPPFLAGS% /Fo"%OBJ_DIR%\topology.obj" "%REPO_ROOT%\driver\topology.cpp" || goto :fail
 
@@ -38,6 +39,7 @@ link %LFLAGS% /OUT:"%OUT_DIR%\ds_orca_uac2.sys" ^
     "%OBJ_DIR%\usb_uac2.obj" ^
     "%OBJ_DIR%\usb_isoch.obj" ^
     "%OBJ_DIR%\adapter.obj" ^
+    "%OBJ_DIR%\asio_iface.obj" ^
     "%OBJ_DIR%\wavert.obj" ^
     "%OBJ_DIR%\topology.obj" ^
     ntoskrnl.lib hal.lib portcls.lib usbd.lib BufferOverflowFastFailK.lib || goto :fail

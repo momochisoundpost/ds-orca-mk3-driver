@@ -101,6 +101,7 @@
     <ClCompile Include="usb_uac2.c" />
     <ClCompile Include="usb_isoch.c" />
     <ClCompile Include="adapter.cpp" />
+    <ClCompile Include="asio_iface.cpp" />
     <ClCompile Include="wavert.cpp" />
     <ClCompile Include="topology.cpp" />
     <ClCompile Include="..\core\uac2_desc.c" />
