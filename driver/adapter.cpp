@@ -337,6 +337,21 @@ static NTSTATUS DsOrcaCreateDispatch(
     return g_PortClsCreate(DeviceObject, Irp);
 }
 
+static PDSORCA_DEVICE_EXT DsOrcaAcquireAsioFileDevExt(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PFILE_OBJECT FileObject
+    )
+{
+    PDSORCA_DEVICE_EXT devExt = DsOrcaLookupAndRefDeviceExt(DeviceObject);
+    if (devExt == NULL && FileObject != NULL) {
+        devExt = (PDSORCA_DEVICE_EXT)FileObject->FsContext2;
+        if (devExt != NULL) {
+            DsOrcaDevExtAddRef(devExt);
+        }
+    }
+    return devExt;
+}
+
 static NTSTATUS DsOrcaCleanupDispatch(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp
@@ -345,7 +360,7 @@ static NTSTATUS DsOrcaCleanupDispatch(
     PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 
     if (DsOrcaIsAsioFileObject(irpSp->FileObject)) {
-        PDSORCA_DEVICE_EXT devExt = DsOrcaLookupAndRefDeviceExt(DeviceObject);
+        PDSORCA_DEVICE_EXT devExt = DsOrcaAcquireAsioFileDevExt(DeviceObject, irpSp->FileObject);
         NTSTATUS status;
 
         if (devExt == NULL) {
@@ -367,7 +382,10 @@ static NTSTATUS DsOrcaCloseDispatch(
     PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 
     if (DsOrcaIsAsioFileObject(irpSp->FileObject)) {
+        PDSORCA_DEVICE_EXT fileDevExt = (PDSORCA_DEVICE_EXT)irpSp->FileObject->FsContext2;
         irpSp->FileObject->FsContext = NULL;
+        irpSp->FileObject->FsContext2 = NULL;
+        DsOrcaDevExtRelease(fileDevExt);
         return DsOrcaCompleteIrp(Irp, STATUS_SUCCESS, 0u);
     }
 
@@ -382,7 +400,7 @@ static NTSTATUS DsOrcaDeviceControlDispatch(
     PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 
     if (DsOrcaIsAsioFileObject(irpSp->FileObject)) {
-        PDSORCA_DEVICE_EXT devExt = DsOrcaLookupAndRefDeviceExt(DeviceObject);
+        PDSORCA_DEVICE_EXT devExt = DsOrcaAcquireAsioFileDevExt(DeviceObject, irpSp->FileObject);
         NTSTATUS status;
 
         if (devExt == NULL) {
@@ -417,6 +435,16 @@ static NTSTATUS DsOrcaPnpDispatch(
     NTSTATUS status;
 
     if (devExt == NULL) {
+        return g_PortClsPnp(DeviceObject, Irp);
+    }
+
+    if (minor == IRP_MN_QUERY_REMOVE_DEVICE) {
+        if (devExt->Mixer.AsioSlot.Initialized &&
+            InterlockedCompareExchange(&devExt->Mixer.AsioSlot.ClientOpen, 0, 0) != 0) {
+            DsOrcaDevExtRelease(devExt);
+            return DsOrcaCompleteIrp(Irp, STATUS_DEVICE_BUSY, 0u);
+        }
+        DsOrcaDevExtRelease(devExt);
         return g_PortClsPnp(DeviceObject, Irp);
     }
 

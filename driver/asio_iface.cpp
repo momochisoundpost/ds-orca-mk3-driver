@@ -1,6 +1,16 @@
 #include <ntifs.h>
 #include "driver/driver.h"
 
+extern "C" {
+NTKERNELAPI NTSTATUS NTAPI PsAcquireProcessExitSynchronization(
+    _In_ PEPROCESS Process
+    );
+
+NTKERNELAPI VOID NTAPI PsReleaseProcessExitSynchronization(
+    _In_ PEPROCESS Process
+    );
+}
+
 static NTSTATUS DsOrcaAsioCompleteIrp(
     _Inout_ PIRP Irp,
     _In_ NTSTATUS Status,
@@ -105,6 +115,7 @@ static VOID DsOrcaAsioUnmapUserMdl(
 {
     KAPC_STATE apcState;
     BOOLEAN attached = FALSE;
+    BOOLEAN exitSyncHeld = FALSE;
     BOOLEAN canUnmap = TRUE;
 
     if (UserAddress == NULL || Mdl == NULL) {
@@ -112,19 +123,13 @@ static VOID DsOrcaAsioUnmapUserMdl(
     }
 
     if (OwningProcess != NULL && PsGetCurrentProcess() != OwningProcess) {
-        LARGE_INTEGER zeroTimeout;
-        zeroTimeout.QuadPart = 0LL;
-        if (KeWaitForSingleObject(
-                OwningProcess,
-                Executive,
-                KernelMode,
-                FALSE,
-                &zeroTimeout) == STATUS_WAIT_0) {
-            /* Owning process address space has already been torn down. */
-            canUnmap = FALSE;
-        } else {
+        if (NT_SUCCESS(PsAcquireProcessExitSynchronization(OwningProcess))) {
+            exitSyncHeld = TRUE;
             KeStackAttachProcess((PRKPROCESS)OwningProcess, &apcState);
             attached = TRUE;
+        } else {
+            /* Owning process is exiting / address space is being or has been torn down. */
+            canUnmap = FALSE;
         }
     }
 
@@ -134,6 +139,9 @@ static VOID DsOrcaAsioUnmapUserMdl(
 
     if (attached) {
         KeUnstackDetachProcess(&apcState);
+    }
+    if (exitSyncHeld) {
+        PsReleaseProcessExitSynchronization(OwningProcess);
     }
 }
 
@@ -656,11 +664,16 @@ extern "C" NTSTATUS DsOrcaAsioHandleCreate(
         return DsOrcaAsioCompleteIrp(Irp, STATUS_DEVICE_BUSY, 0u);
     }
 
+    DsOrcaDevExtAddRef(DevExt);
+    fileObj->FsContext2 = DevExt;
+
     KeWaitForSingleObject(&asio->Mutex, Executive, KernelMode, FALSE, NULL);
     if (InterlockedCompareExchange(&DevExt->UsbEngine.DeviceRemoved, 0, 0) != 0 ||
         !DevExt->UsbInitialized ||
         !DevExt->AsioInterfaceEnabled) {
         KeReleaseMutex(&asio->Mutex, FALSE);
+        fileObj->FsContext2 = NULL;
+        DsOrcaDevExtRelease(DevExt);
         InterlockedExchange(&asio->ClientOpen, 0);
         return DsOrcaAsioCompleteIrp(Irp, STATUS_DEVICE_REMOVED, 0u);
     }
