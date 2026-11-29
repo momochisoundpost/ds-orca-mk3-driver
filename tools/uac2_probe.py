@@ -1363,6 +1363,11 @@ def parse_uac2_s16_range(raw: bytes | None) -> list[dict[str, float]]:
     return ranges
 
 
+def encode_mixer_control_wvalue(mcn: int) -> int:
+    """Encode UAC2 §5.2.5.4.1 MU_MIXER_CONTROL (CS=0x01) wValue for linear Mixer Control Number MCN."""
+    return 0x0100 | (mcn & 0xFF)
+
+
 def find_winusb_candidate_paths(
     vid: int = TARGET_VID,
     pid: int = TARGET_PID,
@@ -1488,17 +1493,21 @@ def probe_winusb_uac2_controls(winusb_guid: str | None = None) -> dict[str, Any]
                     "vol_cn0_range": parse_uac2_s16_range(vol_rng),
                 }
 
-            # MIXER 0x12: MU_MIXER_CONTROL (CS=0x01), query wildcards/channels (ICN, OCN)
+            # MIXER 0x12: MU_MIXER_CONTROL (CS=0x01, linear MCN 0..7 + 0xFF) and MU_CLUSTER_CONTROL (CS=0x02)
             mixer_entries: dict[str, Any] = {}
-            for icn, ocn in ((0, 0), (1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (4, 2)):
-                wval = 0x0100 | ((icn & 0x0F) << 4) | (ocn & 0x0F)
-                m_cur = ctrl_in(0x01, wval, 0x12, 2)
+            for mcn in (0, 1, 2, 3, 4, 5, 6, 7, 0xFF):
+                wval = encode_mixer_control_wvalue(mcn)
+                m_cur = ctrl_in(0x01, wval, 0x12, 64)
                 m_rng = ctrl_in(0x02, wval, 0x12, 64)
                 if m_cur is not None or m_rng is not None:
-                    mixer_entries[f"in{icn}_out{ocn}"] = {
-                        "cur_db": round(struct.unpack_from("<h", m_cur, 0)[0] / 256.0, 3) if m_cur and len(m_cur) >= 2 else None,
+                    mixer_entries[f"mcn_{mcn}"] = {
+                        "cur_hex": m_cur.hex() if m_cur else None,
+                        "cur_db": round(struct.unpack_from("<h", m_cur, 0)[0] / 256.0, 3) if m_cur and len(m_cur) == 2 else None,
                         "range": parse_uac2_s16_range(m_rng),
                     }
+            cluster_cur = ctrl_in(0x01, 0x0200, 0x12, 16)
+            if cluster_cur is not None:
+                mixer_entries["cluster_cur_hex"] = cluster_cur.hex()
             out["mixer"]["0x12"] = mixer_entries
             return out
         finally:
@@ -1783,6 +1792,12 @@ class Uac2ProbeSelfTests(unittest.TestCase):
     def test_uac2_s16_range_parse(self) -> None:
         raw = struct.pack("<HhhH", 1, -45 * 256, 0, 256)
         self.assertEqual(parse_uac2_s16_range(raw), [{"min_db": -45.0, "max_db": 0.0, "res_db": 1.0}])
+
+    def test_mixer_control_wvalue_encoding(self) -> None:
+        expected = {mcn: 0x0100 + mcn for mcn in range(8)}
+        expected[0xFF] = 0x01FF
+        for mcn, wval in expected.items():
+            self.assertEqual(encode_mixer_control_wvalue(mcn), wval)
 
 
 def run_self_tests() -> int:
