@@ -1,6 +1,6 @@
 # DS-ORCA MK3 Pre-Kernel Hardware Recon Report
 
-- **Generated:** 2026-11-29 14:56:14 UTC
+- **Generated:** 2026-11-29 15:04:33 UTC
 - **USB Path:** Hub `USB\ROOT_HUB30\4&280E3A9A&0&0`, Port `5`, Address `34`, Speed `HighSpeed`
 - **Device Descriptor:** `VID=0x0D8C`, `PID=0x0270`, `bcdDevice=0x0104`, `bcdUSB=0x0201`, `Class=0xEF/0x02/0x01`
 - **Configuration Descriptor:** `421` bytes, `bNumInterfaces=4`, Topology Check: **PASS (0 errors)**
@@ -73,11 +73,11 @@
 
 | Target Rate (Hz) | Status | Init+Start Time (ms) |
 |---|---|---|
-| `44100` | OK | `14.8` |
-| `48000` | OK | `13.61` |
-| `96000` | OK | `13.04` |
-| `192000` | OK | `14.15` |
-| `44100` | OK | `13.03` |
+| `44100` | OK | `15.66` |
+| `48000` | OK | `13.32` |
+| `96000` | OK | `13.12` |
+| `192000` | OK | `14.12` |
+| `44100` | OK | `13.45` |
 
 ## 6. Feature Unit (`FU 0x09` / `FU 0x0B`) dB Ranges & KS Topology
 
@@ -93,8 +93,8 @@
 
 ## 7. Simultaneous Playback (`CS 0x0D`) vs Capture (`CS 0x0F`) Clock Drift
 
-- **Stream Mode:** `Exclusive(EventCallback, 24-bit packed)` @ `48000 Hz` over `15.0 s`
-- **Playback (`CS 0x0D`):** `47999.9316 Hz` (`-1.42 ppm` vs QPC, `IAudioClock freq=48000`)
+- **Stream Mode:** `Exclusive(EventCallback, 24-bit packed)` @ `48000 Hz` over `60.0 s`
+- **Playback (`CS 0x0D`):** `47999.9658 Hz` (`-0.71 ppm` vs QPC, `IAudioClock freq=48000`)
 - **Capture (`CS 0x0F` / `EP 0x81`):** **STALLED on Win11 `usbaudio2.sys`** (`cap_pkts=0`, `cap_frames=0`, `cap_nonzero_pkts=0`, `IAudioClock freq=48000`)
 - **Diagnosis:** usbaudio2.sys Capture (Line / EP 0x81) stalled at pos=0 (0 packets) in EventCallback mode (shared/WinMM waveIn also stalled at 0 bytes); CS 0x0F vs CS 0x0D drift must be measured under WinUSB or custom ds_orca_uac2.sys in the Windows 8.1 VM.
 

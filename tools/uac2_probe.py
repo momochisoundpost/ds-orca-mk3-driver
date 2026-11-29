@@ -20,6 +20,7 @@ import sys
 import time
 import unittest
 import uuid
+import winreg
 from typing import Any
 
 
@@ -300,6 +301,7 @@ GUID_KSCATEGORY_CAPTURE = GUID.from_str("{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
 GUID_WINUSB_DEV = GUID.from_str("{A5DCBF10-6530-11D2-901F-00C04FB951ED}")
 
 DIGCF_PRESENT = 0x00000002
+DIGCF_ALLCLASSES = 0x00000004
 DIGCF_DEVICEINTERFACE = 0x00000010
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 GENERIC_READ = 0x80000000
@@ -452,7 +454,6 @@ def enum_device_interfaces(guid: GUID) -> list[tuple[str, str]]:
             if req_size.value == 0:
                 continue
             buf = ctypes.create_string_buffer(req_size.value)
-            # SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize is 8 on 64-bit, 6 on 32-bit
             cb_detail = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6
             ctypes.memmove(buf, ctypes.byref(wintypes.DWORD(cb_detail)), 4)
             dev_info = SP_DEVINFO_DATA()
@@ -470,6 +471,52 @@ def enum_device_interfaces(guid: GUID) -> list[tuple[str, str]]:
     finally:
         setupapi.SetupDiDestroyDeviceInfoList(hdev)
     return results
+
+
+def _lookup_registry_interface_guids(vid: int = TARGET_VID, pid: int = TARGET_PID) -> list[str]:
+    """Scan HKLM\\SYSTEM\\CurrentControlSet\\Enum\\USB for DeviceInterfaceGUIDs on VID/PID (incl. MI_00)."""
+    guids: list[str] = []
+    seen: set[str] = set()
+    usb_root = r"SYSTEM\CurrentControlSet\Enum\USB"
+    prefix = f"VID_{vid:04X}&PID_{pid:04X}"
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, usb_root) as h_usb:
+            i = 0
+            while True:
+                try:
+                    sub_name = winreg.EnumKey(h_usb, i)
+                except OSError:
+                    break
+                i += 1
+                if prefix not in sub_name.upper():
+                    continue
+                with winreg.OpenKey(h_usb, sub_name) as h_dev:
+                    j = 0
+                    while True:
+                        try:
+                            inst_name = winreg.EnumKey(h_dev, j)
+                        except OSError:
+                            break
+                        j += 1
+                        for rel_sub in ("Device Parameters",):
+                            try:
+                                with winreg.OpenKey(h_dev, f"{inst_name}\\{rel_sub}") as h_dp:
+                                    for val_name in ("DeviceInterfaceGUIDs", "DeviceInterfaceGUID"):
+                                        try:
+                                            val, _ = winreg.QueryValueEx(h_dp, val_name)
+                                            items = val if isinstance(val, list) else [val]
+                                            for g_str in items:
+                                                g_norm = str(g_str).strip()
+                                                if g_norm and g_norm.upper() not in seen:
+                                                    seen.add(g_norm.upper())
+                                                    guids.append(g_norm)
+                                        except OSError:
+                                            pass
+                            except OSError:
+                                pass
+    except OSError:
+        pass
+    return guids
 
 
 def _hub_get_descriptor(k32: Any, h_hub: int, port: int, desc_type: int, desc_idx: int, lang: int, max_len: int) -> bytes | None:
@@ -616,7 +663,6 @@ class KSPROPERTY_MEMBERSHEADER(ctypes.Structure):
 class KSPROPERTY_STEPPING_LONG(ctypes.Structure):
     _fields_ = [
         ("SteppingDelta", ctypes.c_uint32),
-        ("Reserved", ctypes.c_uint32),
         ("Minimum", ctypes.c_int32),
         ("Maximum", ctypes.c_int32),
     ]
@@ -659,6 +705,21 @@ KSNODETYPE_MUTE = "02B223C0-C557-11D0-8A2B-00A0C9255AC1"
 
 class KSP_PIN(ctypes.Structure):
     _fields_ = [("Property", KSIDENTIFIER), ("PinId", ctypes.c_uint32), ("Reserved", ctypes.c_uint32)]
+
+
+def parse_ks_stepping_long_range(raw_bs: bytes) -> dict[str, float] | None:
+    """Parse KSPROPERTY_DESCRIPTION + KSPROPERTY_MEMBERSHEADER + KSPROPERTY_STEPPING_LONG (68B+)."""
+    hdr_sz = ctypes.sizeof(KSPROPERTY_DESCRIPTION)
+    mem_sz = ctypes.sizeof(KSPROPERTY_MEMBERSHEADER)
+    step_sz = ctypes.sizeof(KSPROPERTY_STEPPING_LONG)
+    if len(raw_bs) < hdr_sz + mem_sz + step_sz:
+        return None
+    step = KSPROPERTY_STEPPING_LONG.from_buffer_copy(raw_bs, hdr_sz + mem_sz)
+    return {
+        "min_db": round(step.Minimum / 65536.0, 3),
+        "max_db": round(step.Maximum / 65536.0, 3),
+        "step_db": round(step.SteppingDelta / 65536.0, 4),
+    }
 
 
 def _ks_ioctl(k32: Any, h: int, prop_buf: ctypes.Structure, out_size: int = 4096) -> bytes | None:
@@ -716,13 +777,10 @@ def probe_ks_properties(vid_pid_substr: str = "VID_0D8C&PID_0270") -> list[dict[
                             np.NodeProperty.NodeId = n_idx
                             np.Channel = 0
                             raw_bs = _ks_ioctl(k32, h, np, 1024)
-                            if raw_bs and len(raw_bs) >= ctypes.sizeof(KSPROPERTY_DESCRIPTION) + ctypes.sizeof(KSPROPERTY_MEMBERSHEADER) + ctypes.sizeof(KSPROPERTY_STEPPING_LONG):
-                                hdr_sz = ctypes.sizeof(KSPROPERTY_DESCRIPTION)
-                                mem_sz = ctypes.sizeof(KSPROPERTY_MEMBERSHEADER)
-                                step = KSPROPERTY_STEPPING_LONG.from_buffer_copy(raw_bs, hdr_sz + mem_sz)
-                                node_entry["min_db"] = round(step.Minimum / 65536.0, 3)
-                                node_entry["max_db"] = round(step.Maximum / 65536.0, 3)
-                                node_entry["step_db"] = round(step.SteppingDelta / 65536.0, 4)
+                            if raw_bs:
+                                parsed_rng = parse_ks_stepping_long_range(raw_bs)
+                                if parsed_rng:
+                                    node_entry.update(parsed_rng)
                             np_cur = KSNODEPROPERTY_AUDIO_CHANNEL()
                             np_cur.NodeProperty.Property = KSIDENTIFIER(
                                 KSPROPSETID_Audio, KSPROPERTY_AUDIO_VOLUMELEVEL,
@@ -1287,8 +1345,55 @@ class WINUSB_SETUP_PACKET(ctypes.Structure):
     ]
 
 
-def probe_winusb_uac2_controls() -> dict[str, Any]:
-    """Query UAC2 CS 0x0D/0x0F and FU 0x09/0x0B/0x11 directly when MI_00 is bound to WinUSB."""
+def parse_uac2_s16_range(raw: bytes | None) -> list[dict[str, float]]:
+    """Parse UAC2 2-byte signed Layout 2 RANGE response (1/256 dB subranges)."""
+    if not raw or len(raw) < 2:
+        return []
+    num = struct.unpack_from("<H", raw, 0)[0]
+    ranges: list[dict[str, float]] = []
+    for i in range(num):
+        if 2 + (i + 1) * 6 > len(raw):
+            break
+        mn, mx, res = struct.unpack_from("<hhH", raw, 2 + i * 6)
+        ranges.append({
+            "min_db": round(mn / 256.0, 3),
+            "max_db": round(mx / 256.0, 3),
+            "res_db": round(res / 256.0, 4),
+        })
+    return ranges
+
+
+def find_winusb_candidate_paths(
+    vid: int = TARGET_VID,
+    pid: int = TARGET_PID,
+    winusb_guid: str | None = None,
+) -> list[tuple[str, str]]:
+    """Find candidate WinUSB device interface paths for VID/PID (custom GUID, registry MI_00 GUIDs, USB device GUID)."""
+    guid_strs: list[str] = []
+    if winusb_guid:
+        guid_strs.append(winusb_guid)
+    guid_strs.extend(_lookup_registry_interface_guids(vid, pid))
+    guid_strs.append("{A5DCBF10-6530-11D2-901F-00C04FB951ED}")  # GUID_DEVINTERFACE_USB_DEVICE
+
+    target_substr = f"VID_{vid:04X}&PID_{pid:04X}"
+    seen_paths: set[str] = set()
+    matches: list[tuple[str, str]] = []
+    for g_str in guid_strs:
+        try:
+            g = GUID.from_str(g_str)
+        except ValueError:
+            continue
+        for p, inst in enum_device_interfaces(g):
+            if target_substr in inst.upper() and p.lower() not in seen_paths:
+                seen_paths.add(p.lower())
+                matches.append((p, inst))
+    # Prefer MI_00 interfaces ahead of parent composite root
+    matches.sort(key=lambda item: (0 if "MI_00" in item[1].upper() else 1, item[1]))
+    return matches
+
+
+def probe_winusb_uac2_controls(winusb_guid: str | None = None) -> dict[str, Any]:
+    """Query UAC2 CS 0x0D/0x0F, FU 0x09/0x0B/0x11, and MIXER 0x12 directly when MI_00 is bound to WinUSB."""
     k32, _ = _setup_win32_apis()
     try:
         winusb = ctypes.WinDLL("winusb", use_last_error=True)
@@ -1305,14 +1410,11 @@ def probe_winusb_uac2_controls() -> dict[str, Any]:
     ]
     winusb.WinUsb_ControlTransfer.restype = wintypes.BOOL
 
-    matches = [
-        (p, inst) for p, inst in enum_device_interfaces(GUID_WINUSB_DEV)
-        if f"VID_{TARGET_VID:04X}&PID_{TARGET_PID:04X}" in inst.upper()
-    ]
+    matches = find_winusb_candidate_paths(TARGET_VID, TARGET_PID, winusb_guid=winusb_guid)
     if not matches:
         return {
             "available": False,
-            "reason": "No WinUSB interface found for VID_0D8C&PID_0270 (expected on Win11 inbox usbaudio2.sys; use WinUSB in VM).",
+            "reason": "No WinUSB interface found for VID_0D8C&PID_0270 (expected on Win11 inbox usbaudio2.sys; use WinUSB in VM or pass --winusb-guid).",
         }
 
     for path, inst in matches:
@@ -1334,7 +1436,14 @@ def probe_winusb_uac2_controls() -> dict[str, Any]:
                     return None
                 return buf.raw[: xfer.value]
 
-            out: dict[str, Any] = {"available": True, "path": path, "instance_id": inst, "clocks": {}, "fus": {}}
+            out: dict[str, Any] = {
+                "available": True,
+                "path": path,
+                "instance_id": inst,
+                "clocks": {},
+                "fus": {},
+                "mixer": {},
+            }
             for cs in (0x0D, 0x0F):
                 cur_sr = ctrl_in(0x01, 0x0100, cs, 4)
                 rng_sr = ctrl_in(0x02, 0x0100, cs, 256)
@@ -1351,20 +1460,57 @@ def probe_winusb_uac2_controls() -> dict[str, Any]:
                     "clk_valid": bool(clk_val[0]) if clk_val else None,
                     "ranges": ranges,
                 }
-            for fu in (0x09, 0x0B, 0x11):
+
+            # FU 0x09: Master Mute (CN=0), Volume R/W on CN=1, CN=2 (bmaControls=[0x03, 0x0C, 0x0C])
+            fu9_mute = ctrl_in(0x01, 0x0100, 0x09, 1)
+            fu9_info: dict[str, Any] = {"mute_cn0": bool(fu9_mute[0]) if fu9_mute else None}
+            for cn in (1, 2):
+                v_cur = ctrl_in(0x01, 0x0200 | cn, 0x09, 2)
+                v_rng = ctrl_in(0x02, 0x0200 | cn, 0x09, 64)
+                fu9_info[f"vol_cn{cn}_cur_db"] = (
+                    round(struct.unpack_from("<h", v_cur, 0)[0] / 256.0, 3) if v_cur and len(v_cur) >= 2 else None
+                )
+                fu9_info[f"vol_cn{cn}_range"] = parse_uac2_s16_range(v_rng)
+            out["fus"]["0x09"] = fu9_info
+
+            # FU 0x0B & FU 0x11: Master Mute + Volume on CN=0 (bmaControls=[0x0F, 0x00, 0x00])
+            for fu in (0x0B, 0x11):
                 mute = ctrl_in(0x01, 0x0100, fu, 1)
-                vol_rng = ctrl_in(0x02, 0x0201, fu, 64)
+                vol_cur = ctrl_in(0x01, 0x0200, fu, 2)
+                vol_rng = ctrl_in(0x02, 0x0200, fu, 64)
                 out["fus"][f"0x{fu:02X}"] = {
-                    "mute_ch0": bool(mute[0]) if mute else None,
-                    "vol_range_ch1_hex": vol_rng.hex() if vol_rng else None,
+                    "mute_cn0": bool(mute[0]) if mute else None,
+                    "vol_cn0_cur_db": (
+                        round(struct.unpack_from("<h", vol_cur, 0)[0] / 256.0, 3)
+                        if vol_cur and len(vol_cur) >= 2
+                        else None
+                    ),
+                    "vol_cn0_range": parse_uac2_s16_range(vol_rng),
                 }
+
+            # MIXER 0x12: MU_MIXER_CONTROL (CS=0x01), query wildcards/channels (ICN, OCN)
+            mixer_entries: dict[str, Any] = {}
+            for icn, ocn in ((0, 0), (1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (4, 2)):
+                wval = 0x0100 | ((icn & 0x0F) << 4) | (ocn & 0x0F)
+                m_cur = ctrl_in(0x01, wval, 0x12, 2)
+                m_rng = ctrl_in(0x02, wval, 0x12, 64)
+                if m_cur is not None or m_rng is not None:
+                    mixer_entries[f"in{icn}_out{ocn}"] = {
+                        "cur_db": round(struct.unpack_from("<h", m_cur, 0)[0] / 256.0, 3) if m_cur and len(m_cur) >= 2 else None,
+                        "range": parse_uac2_s16_range(m_rng),
+                    }
+            out["mixer"]["0x12"] = mixer_entries
             return out
         finally:
             if wusb_h.value:
                 winusb.WinUsb_Free(wusb_h)
             k32.CloseHandle(h)
 
-    return {"available": False, "reason": "Found device node but WinUsb_Initialize failed (MI_00 owned by usbaudio2.sys)."}
+    return {
+        "available": False,
+        "candidate_count": len(matches),
+        "reason": "Found candidate device node(s) but WinUsb_Initialize failed (MI_00 owned by usbaudio2.sys).",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1618,6 +1764,26 @@ class Uac2ProbeSelfTests(unittest.TestCase):
         errors = validate_ds_orca_topology(parsed)
         self.assertTrue(any("EP 0x03" in e for e in errors))
 
+    def test_ks_stepping_long_sizeof_and_parse(self) -> None:
+        self.assertEqual(ctypes.sizeof(KSPROPERTY_STEPPING_LONG), 12)
+        total_min = (
+            ctypes.sizeof(KSPROPERTY_DESCRIPTION)
+            + ctypes.sizeof(KSPROPERTY_MEMBERSHEADER)
+            + ctypes.sizeof(KSPROPERTY_STEPPING_LONG)
+        )
+        self.assertEqual(total_min, 68)
+        desc = KSPROPERTY_DESCRIPTION(AccessFlags=3, DescriptionSize=68, MembersListCount=1)
+        mem = KSPROPERTY_MEMBERSHEADER(MembersFlags=2, MembersSize=12, MembersCount=1, Flags=0)
+        step = KSPROPERTY_STEPPING_LONG(SteppingDelta=65536, Minimum=-45 * 65536, Maximum=0)
+        blob = bytes(desc) + bytes(mem) + bytes(step)
+        self.assertEqual(len(blob), 68)
+        parsed = parse_ks_stepping_long_range(blob)
+        self.assertEqual(parsed, {"min_db": -45.0, "max_db": 0.0, "step_db": 1.0})
+
+    def test_uac2_s16_range_parse(self) -> None:
+        raw = struct.pack("<HhhH", 1, -45 * 256, 0, 256)
+        self.assertEqual(parse_uac2_s16_range(raw), [{"min_db": -45.0, "max_db": 0.0, "res_db": 1.0}])
+
 
 def run_self_tests() -> int:
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Uac2ProbeSelfTests)
@@ -1629,8 +1795,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="DS-ORCA MK3 UAC2 hardware probe")
     parser.add_argument("--self-test", action="store_true", help="Run descriptor parser self-tests")
     parser.add_argument("--report", metavar="PATH", help="Run live hardware recon and write Markdown report")
-    parser.add_argument("--drift-seconds", type=float, default=15.0, help="Drift measurement duration in seconds")
+    parser.add_argument("--drift-seconds", type=float, default=60.0, help="Drift measurement duration in seconds")
     parser.add_argument("--winusb", action="store_true", help="Query direct UAC2 control requests via WinUSB")
+    parser.add_argument("--winusb-guid", metavar="GUID", help="Optional WinUSB DeviceInterfaceGUID for MI_00")
     args = parser.parse_args()
 
     if args.self_test:
@@ -1649,7 +1816,7 @@ def main() -> int:
         winusb_info = None
         if args.winusb:
             print("[4/4] Probing WinUSB direct UAC2 controls...")
-            winusb_info = probe_winusb_uac2_controls()
+            winusb_info = probe_winusb_uac2_controls(winusb_guid=args.winusb_guid)
         else:
             print("[4/4] Skipping WinUSB direct controls (--winusb not passed)")
         md = render_markdown_report(usb_info, ks_info, wasapi_info, winusb_info)
@@ -1662,7 +1829,7 @@ def main() -> int:
         return 0
 
     if args.winusb:
-        res = probe_winusb_uac2_controls()
+        res = probe_winusb_uac2_controls(winusb_guid=args.winusb_guid)
         print(res)
         return 0 if res.get("available") else 1
 
