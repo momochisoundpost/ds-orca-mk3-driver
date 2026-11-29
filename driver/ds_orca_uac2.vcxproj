@@ -54,6 +54,10 @@
       <BufferSecurityCheck>true</BufferSecurityCheck>
       <Optimization>MaxSpeed</Optimization>
       <IntrinsicFunctions>true</IntrinsicFunctions>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <RuntimeTypeInfo>false</RuntimeTypeInfo>
+      <ExceptionHandling>false</ExceptionHandling>
+      <TreatWChar_tAsBuiltInType>true</TreatWChar_tAsBuiltInType>
     </ClCompile>
     <Link>
       <AdditionalDependencies>ntoskrnl.lib;hal.lib;portcls.lib;usbd.lib;BufferOverflowFastFailK.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -72,6 +76,10 @@
       <WarningLevel>Level4</WarningLevel>
       <TreatWarningAsError>true</TreatWarningAsError>
       <BufferSecurityCheck>true</BufferSecurityCheck>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <RuntimeTypeInfo>false</RuntimeTypeInfo>
+      <ExceptionHandling>false</ExceptionHandling>
+      <TreatWChar_tAsBuiltInType>true</TreatWChar_tAsBuiltInType>
     </ClCompile>
     <Link>
       <AdditionalDependencies>ntoskrnl.lib;hal.lib;portcls.lib;usbd.lib;BufferOverflowFastFailK.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -83,17 +91,22 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="driver.h" />
+    <ClInclude Include="..\shared\dsorca_ioctl.h" />
     <ClInclude Include="..\core\uac2_desc.h" />
     <ClInclude Include="..\core\cadence.h" />
     <ClInclude Include="..\core\pcm24.h" />
+    <ClInclude Include="..\core\mixer_src.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="usb_uac2.c" />
     <ClCompile Include="usb_isoch.c" />
-    <ClCompile Include="stub_entry.c" />
+    <ClCompile Include="adapter.cpp" />
+    <ClCompile Include="wavert.cpp" />
+    <ClCompile Include="topology.cpp" />
     <ClCompile Include="..\core\uac2_desc.c" />
     <ClCompile Include="..\core\cadence.c" />
     <ClCompile Include="..\core\pcm24.c" />
+    <ClCompile Include="..\core\mixer_src.c" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

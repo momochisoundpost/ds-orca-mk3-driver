@@ -9,9 +9,11 @@ extern "C" {
 #include <usbioctl.h>
 #include <usbdlib.h>
 
+#include "shared/dsorca_ioctl.h"
 #include "core/uac2_desc.h"
 #include "core/cadence.h"
 #include "core/pcm24.h"
+#include "core/mixer_src.h"
 
 #define DSORCA_POOL_TAG              'acrO'
 
@@ -205,6 +207,234 @@ VOID DsOrcaIsochStopAndDrainLocked(
     _Inout_ PDSORCA_USB_ENGINE Engine
     );
 
+#define DSORCA_ASIO_FILE_MAGIC         0x4153494F4D4B3301ULL
+#define DSORCA_CAPTURE_FIFO_MAX_FRAMES 8192u
+#define DSORCA_MIXER_SCRATCH_FRAMES    512u
+#define DSORCA_WAVERT_MAX_EVENTS       4u
+#define DSORCA_WAVERT_PENDING_CAP      32u
+
+#define DSORCA_WAVE_PIN_RENDER_HOST    0u
+#define DSORCA_WAVE_PIN_RENDER_BRIDGE  1u
+#define DSORCA_WAVE_PIN_CAPTURE_HOST   2u
+#define DSORCA_WAVE_PIN_CAPTURE_BRIDGE 3u
+
+#define DSORCA_TOPO_PIN_RENDER_IN      0u
+#define DSORCA_TOPO_PIN_RENDER_OUT     1u
+#define DSORCA_TOPO_PIN_CAPTURE_IN     2u
+#define DSORCA_TOPO_PIN_CAPTURE_OUT    3u
+
+#define DSORCA_TOPO_NODE_PB_VOLUME     0u
+#define DSORCA_TOPO_NODE_PB_MUTE       1u
+#define DSORCA_TOPO_NODE_CAP_VOLUME    2u
+#define DSORCA_TOPO_NODE_CAP_MUTE      3u
+
+typedef struct _DSORCA_ASIO_SLOT {
+    volatile LONG         Active;
+    volatile LONG         BuffersPrepared;
+    volatile LONG         ClientOpen;
+    ULONG                 BufferSamples;
+    ULONG                 FrameCursor;
+    ULONG                 KernelHalf;
+    ULONG64               SamplePosition;
+    DSORCA_SHARED_HEADER* SharedHeader;
+    PVOID                 SharedBlock;
+    SIZE_T                SharedBlockBytes;
+    PMDL                  SharedMdl;
+    PVOID                 UserMappedAddress;
+    PEPROCESS             OwningProcess;
+    PKEVENT               SwitchEvent;
+    INT32*                InCh[DSORCA_NUM_IN_CHANNELS][DSORCA_NUM_HALF_BUFFERS];
+    INT32*                OutCh[DSORCA_NUM_OUT_CHANNELS][DSORCA_NUM_HALF_BUFFERS];
+} DSORCA_ASIO_SLOT, *PDSORCA_ASIO_SLOT;
+
+typedef struct _DSORCA_WAVERT_PENDING {
+    ULONG HwFrames;
+    ULONG WdmBytes;
+} DSORCA_WAVERT_PENDING, *PDSORCA_WAVERT_PENDING;
+
+typedef struct _DSORCA_WAVERT_SLOT {
+    volatile LONG         Active;
+    BOOLEAN               IsCapture;
+    PVOID                 BufferVirt;
+    PMDL                  BufferMdl;
+    ULONG                 BufferBytes;
+    ULONG                 SampleRate;
+    ULONG                 BitsPerSample;
+    ULONG                 ValidBits;
+    ULONG                 BlockAlign;
+    ULONG                 NotificationCount;
+    ULONG                 EventCount;
+    PKEVENT               NotificationEvents[DSORCA_WAVERT_MAX_EVENTS];
+    ULONG                 ReadOffsetBytes;
+    ULONG                 WriteOffsetBytes;
+    ULONG64               TotalConsumedBytes;
+    ULONG64               TotalPlayedBytes;
+    ULONG64               LastNotifiedPeriod;
+    ULONG                 PreRollSkipHwFrames;
+    DSORCA_WAVERT_PENDING Pending[DSORCA_WAVERT_PENDING_CAP];
+    ULONG                 PendingHead;
+    ULONG                 PendingTail;
+    ULONG                 PendingCount;
+    PVOID                 StreamObject;
+} DSORCA_WAVERT_SLOT, *PDSORCA_WAVERT_SLOT;
+
+typedef struct _DSORCA_TOPOLOGY_STATE {
+    BOOLEAN UseSoftPlaybackGain;
+    BOOLEAN UseSoftCaptureGain;
+    BOOLEAN PlaybackMuted;
+    BOOLEAN CaptureMuted;
+    LONG    PlaybackVolKs[2];
+    LONG    CaptureVolKs[2];
+    LONG    PlaybackMinKs;
+    LONG    PlaybackMaxKs;
+    LONG    PlaybackStepKs;
+    LONG    CaptureMinKs;
+    LONG    CaptureMaxKs;
+    LONG    CaptureStepKs;
+    ULONG   PlaybackSoftGainQ15[2];
+    ULONG   CaptureSoftGainQ15[2];
+} DSORCA_TOPOLOGY_STATE, *PDSORCA_TOPOLOGY_STATE;
+
+typedef struct _DSORCA_ENGINE_MIXER {
+    KSPIN_LOCK            Lock;
+    PDSORCA_USB_ENGINE    Engine;
+    DSORCA_ASIO_SLOT      AsioSlot;
+    DSORCA_WAVERT_SLOT    WaveRtRender;
+    DSORCA_WAVERT_SLOT    WaveRtCapture;
+    DSORCA_SRC_STATE      RenderSrc;
+    DSORCA_SRC_STATE      CaptureSrc;
+    DSORCA_DRIFT_FIFO     CaptureFifo;
+    INT32*                CaptureFifoStorage;
+    ULONG                 CaptureFifoCapacity;
+    LONG64                LastObservedPlaybackFrames;
+    DSORCA_TOPOLOGY_STATE Topology;
+    INT32                 RenderWdmInScratch[DSORCA_MIXER_SCRATCH_FRAMES * 2u];
+    INT32                 RenderWdmOutScratch[DSORCA_MIXER_SCRATCH_FRAMES * 2u];
+    INT32                 CaptureInScratch[DSORCA_MIXER_SCRATCH_FRAMES * 2u];
+    INT32                 CaptureWdmOutScratch[DSORCA_MIXER_SCRATCH_FRAMES * 2u];
+    INT32                 AsioPopScratch[DSORCA_MIXER_SCRATCH_FRAMES * 2u];
+} DSORCA_ENGINE_MIXER, *PDSORCA_ENGINE_MIXER;
+
+typedef struct _DSORCA_DEVICE_EXT {
+    volatile LONG         RefCount;
+    PDEVICE_OBJECT        Fdo;
+    PDEVICE_OBJECT        Pdo;
+    PDEVICE_OBJECT        LowerDo;
+    PDEVICE_OBJECT        LowerDoRef;
+    PVOID                 AdapterPowerMgmt;
+    UNICODE_STRING        AsioInterfaceSymLink;
+    BOOLEAN               AsioInterfaceEnabled;
+    BOOLEAN               UsbInitialized;
+    BOOLEAN               SubdevicesRegistered;
+    DSORCA_USB_ENGINE     UsbEngine;
+    DSORCA_ENGINE_MIXER   Mixer;
+} DSORCA_DEVICE_EXT, *PDSORCA_DEVICE_EXT;
+
+VOID DsOrcaDevExtAddRef(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt
+    );
+
+VOID DsOrcaDevExtRelease(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt
+    );
+
+NTSTATUS DsOrcaMixerInit(
+    _Out_ PDSORCA_ENGINE_MIXER Mixer,
+    _In_ PDSORCA_USB_ENGINE Engine
+    );
+
+VOID DsOrcaMixerCleanup(
+    _Inout_ PDSORCA_ENGINE_MIXER Mixer
+    );
+
+VOID DsOrcaMixerResetCaptureFifoForAsio(
+    _Inout_ PDSORCA_ENGINE_MIXER Mixer,
+    _In_ BOOLEAN IsHotStart
+    );
+
+VOID DsOrcaMixerOnHardwareRateChanged(
+    _Inout_ PDSORCA_ENGINE_MIXER Mixer,
+    _In_ ULONG NewHwRate
+    );
+
+VOID DsOrcaMixerPullRenderFrames(
+    _In_ PVOID Context,
+    _Out_writes_(Frames * 2) INT32* OutInterleavedFrames,
+    _In_ ULONG Frames
+    );
+
+VOID DsOrcaMixerPushCaptureFrames(
+    _In_ PVOID Context,
+    _In_reads_(Frames * 2) const INT32* InInterleavedFrames,
+    _In_ ULONG Frames
+    );
+
+VOID DsOrcaWaveRtNotifyPosition(
+    _Inout_ PDSORCA_ENGINE_MIXER Mixer,
+    _In_ BOOLEAN IsCapture,
+    _In_ ULONG HwFramesCompleted
+    );
+
+ULONG DsOrcaTopologyDbKsToQ15(
+    _In_ LONG DbKs
+    );
+
+NTSTATUS DsOrcaAsioInit(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt
+    );
+
+NTSTATUS DsOrcaAsioHandleCreate(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ PIRP Irp
+    );
+
+NTSTATUS DsOrcaAsioHandleCleanup(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ PIRP Irp
+    );
+
+NTSTATUS DsOrcaAsioHandleIoctl(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ PIRP Irp
+    );
+
+VOID DsOrcaAsioNotifySurpriseRemoval(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt
+    );
+
+NTSTATUS DsOrcaAddDevice(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject
+    );
+
+#ifdef _PORTCLS_H_
+NTSTATUS DsOrcaStartDevice(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_ PRESOURCELIST ResourceList
+    );
+
+NTSTATUS CreateMiniportWaveRT_DsOrca(
+    _Out_ PUNKNOWN* UnknownMiniport,
+    _In_opt_ PUNKNOWN UnknownOuter,
+    _In_ POOL_TYPE PoolType,
+    _In_ PDSORCA_DEVICE_EXT DevExt
+    );
+
+NTSTATUS CreateMiniportTopology_DsOrca(
+    _Out_ PUNKNOWN* UnknownMiniport,
+    _In_opt_ PUNKNOWN UnknownOuter,
+    _In_ POOL_TYPE PoolType,
+    _In_ PDSORCA_DEVICE_EXT DevExt
+    );
+#endif
+
 #ifdef __cplusplus
 }
+
+void* __cdecl operator new(size_t size, POOL_TYPE poolType, ULONG tag) noexcept;
+void* __cdecl operator new(size_t size, void* ptr) noexcept;
+void __cdecl operator delete(void* ptr) noexcept;
+void __cdecl operator delete(void* ptr, size_t size) noexcept;
+void __cdecl operator delete(void* ptr, POOL_TYPE poolType, ULONG tag) noexcept;
 #endif
