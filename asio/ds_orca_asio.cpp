@@ -1022,8 +1022,9 @@ private:
             &CDsOrcaAsio::ConfigWatcherThreadProc,
             this,
             0,
-            nullptr);
+            &m_configWatcherThreadId);
         if (m_configWatcherThread == nullptr) {
+            m_configWatcherThreadId = 0;
             CloseHandle(m_configWatcherStopEvent);
             m_configWatcherStopEvent = nullptr;
         }
@@ -1032,16 +1033,20 @@ private:
     void StopConfigWatcherLocked() {
         HANDLE hThread = m_configWatcherThread;
         HANDLE hStop = m_configWatcherStopEvent;
+        DWORD threadId = m_configWatcherThreadId;
         m_configWatcherThread = nullptr;
+        m_configWatcherThreadId = 0;
         m_configWatcherStopEvent = nullptr;
 
         if (hStop != nullptr) {
             SetEvent(hStop);
         }
         if (hThread != nullptr) {
-            LeaveCriticalSection(&m_cs);
-            WaitForSingleObject(hThread, 2000);
-            EnterCriticalSection(&m_cs);
+            if (threadId != GetCurrentThreadId()) {
+                LeaveCriticalSection(&m_cs);
+                WaitForSingleObject(hThread, INFINITE);
+                EnterCriticalSection(&m_cs);
+            }
             CloseHandle(hThread);
         }
         if (hStop != nullptr) {
@@ -1051,12 +1056,20 @@ private:
 
     static DWORD WINAPI ConfigWatcherThreadProc(LPVOID param) {
         auto* self = reinterpret_cast<CDsOrcaAsio*>(param);
+        HANDLE hStop = nullptr;
+        EnterCriticalSection(&self->m_cs);
+        hStop = self->m_configWatcherStopEvent;
+        LeaveCriticalSection(&self->m_cs);
+        if (hStop == nullptr) {
+            return 0;
+        }
+
         HANDLE hChanged = CreateEventW(nullptr, FALSE, FALSE, DSORCA_CONFIG_CHANGED_EVENT);
         if (hChanged == nullptr) {
             return 0;
         }
 
-        HANDLE handles[2] = { self->m_configWatcherStopEvent, hChanged };
+        HANDLE handles[2] = { hStop, hChanged };
         for (;;) {
             DWORD wr = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
             if (wr == WAIT_OBJECT_0) {
@@ -1089,6 +1102,7 @@ private:
 
     uint32_t m_configGeneration = 0u;
     HANDLE m_configWatcherThread = nullptr;
+    DWORD m_configWatcherThreadId = 0u;
     HANDLE m_configWatcherStopEvent = nullptr;
 
     void TeardownConnectionLocked() {

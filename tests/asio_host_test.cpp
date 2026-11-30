@@ -607,6 +607,7 @@ static int RunUnitTests(const wchar_t* dllPath) {
 
     // 2. createBuffers() buffer-size writeback helper does NOT increment ConfigGeneration or pulse event
     {
+        RegBufferBackup b2 = BackupBufferRegistry();
         HANDLE hEvt = CreateEventW(nullptr, FALSE, FALSE, DSORCA_CONFIG_CHANGED_EVENT);
         TEST_ASSERT(hEvt != nullptr);
         ResetEvent(hEvt);
@@ -617,6 +618,7 @@ static int RunUnitTests(const wchar_t* dllPath) {
         TEST_ASSERT(genAfter == genBefore);
         TEST_ASSERT(WaitForSingleObject(hEvt, 0) == WAIT_TIMEOUT);
         CloseHandle(hEvt);
+        RestoreBufferRegistry(b2);
         std::printf("[PASS] Option B writeback does not increment ConfigGeneration or pulse event\n");
     }
 
