@@ -298,6 +298,39 @@ static BOOLEAN DsOrcaIsAsioFileObject(
         : FALSE;
 }
 
+static BOOLEAN DsOrcaIsCtrlCreatePath(
+    _In_opt_ PCUNICODE_STRING FileName
+    )
+{
+    UNICODE_STRING target;
+
+    if (FileName == NULL || FileName->Length == 0 || FileName->Buffer == NULL) {
+        return FALSE;
+    }
+
+    RtlInitUnicodeString(&target, L"\\" DSORCA_CTRL_REF_STRING);
+    if (RtlEqualUnicodeString(FileName, &target, TRUE)) {
+        return TRUE;
+    }
+
+    RtlInitUnicodeString(&target, DSORCA_CTRL_REF_STRING);
+    if (RtlEqualUnicodeString(FileName, &target, TRUE)) {
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+static BOOLEAN DsOrcaIsCtrlFileObject(
+    _In_opt_ PFILE_OBJECT FileObject
+    )
+{
+    return (FileObject != NULL &&
+            FileObject->FsContext == (PVOID)(ULONG_PTR)DSORCA_CTRL_FILE_MAGIC)
+        ? TRUE
+        : FALSE;
+}
+
 static NTSTATUS DsOrcaCompleteIrp(
     _Inout_ PIRP Irp,
     _In_ NTSTATUS Status,
@@ -318,7 +351,9 @@ static NTSTATUS DsOrcaCreateDispatch(
     PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
     PFILE_OBJECT fileObj = irpSp->FileObject;
 
-    if (fileObj != NULL && DsOrcaIsAsioFileObject(fileObj->RelatedFileObject)) {
+    if (fileObj != NULL &&
+        (DsOrcaIsAsioFileObject(fileObj->RelatedFileObject) ||
+         DsOrcaIsCtrlFileObject(fileObj->RelatedFileObject))) {
         return DsOrcaCompleteIrp(Irp, STATUS_OBJECT_PATH_NOT_FOUND, 0u);
     }
 
@@ -330,6 +365,18 @@ static NTSTATUS DsOrcaCreateDispatch(
             return DsOrcaCompleteIrp(Irp, STATUS_NO_SUCH_DEVICE, 0u);
         }
         status = DsOrcaAsioHandleCreate(devExt, Irp);
+        DsOrcaDevExtRelease(devExt);
+        return status;
+    }
+
+    if (fileObj != NULL && DsOrcaIsCtrlCreatePath(&fileObj->FileName)) {
+        PDSORCA_DEVICE_EXT devExt = DsOrcaLookupAndRefDeviceExt(DeviceObject);
+        NTSTATUS status;
+
+        if (devExt == NULL) {
+            return DsOrcaCompleteIrp(Irp, STATUS_NO_SUCH_DEVICE, 0u);
+        }
+        status = DsOrcaCtrlHandleCreate(devExt, Irp);
         DsOrcaDevExtRelease(devExt);
         return status;
     }
@@ -371,6 +418,18 @@ static NTSTATUS DsOrcaCleanupDispatch(
         return status;
     }
 
+    if (DsOrcaIsCtrlFileObject(irpSp->FileObject)) {
+        PDSORCA_DEVICE_EXT devExt = DsOrcaAcquireAsioFileDevExt(DeviceObject, irpSp->FileObject);
+        NTSTATUS status;
+
+        if (devExt == NULL) {
+            return DsOrcaCompleteIrp(Irp, STATUS_SUCCESS, 0u);
+        }
+        status = DsOrcaCtrlHandleCleanup(devExt, Irp);
+        DsOrcaDevExtRelease(devExt);
+        return status;
+    }
+
     return g_PortClsCleanup(DeviceObject, Irp);
 }
 
@@ -381,7 +440,7 @@ static NTSTATUS DsOrcaCloseDispatch(
 {
     PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 
-    if (DsOrcaIsAsioFileObject(irpSp->FileObject)) {
+    if (DsOrcaIsAsioFileObject(irpSp->FileObject) || DsOrcaIsCtrlFileObject(irpSp->FileObject)) {
         PDSORCA_DEVICE_EXT fileDevExt = (PDSORCA_DEVICE_EXT)irpSp->FileObject->FsContext2;
         irpSp->FileObject->FsContext = NULL;
         irpSp->FileObject->FsContext2 = NULL;
@@ -411,6 +470,18 @@ static NTSTATUS DsOrcaDeviceControlDispatch(
         return status;
     }
 
+    if (DsOrcaIsCtrlFileObject(irpSp->FileObject)) {
+        PDSORCA_DEVICE_EXT devExt = DsOrcaAcquireAsioFileDevExt(DeviceObject, irpSp->FileObject);
+        NTSTATUS status;
+
+        if (devExt == NULL) {
+            return DsOrcaCompleteIrp(Irp, STATUS_DEVICE_REMOVED, 0u);
+        }
+        status = DsOrcaCtrlHandleIoctl(devExt, Irp);
+        DsOrcaDevExtRelease(devExt);
+        return status;
+    }
+
     return g_PortClsDeviceControl(DeviceObject, Irp);
 }
 
@@ -421,6 +492,10 @@ static VOID DsOrcaDisableAsioInterface(
     if (DevExt->AsioInterfaceEnabled && DevExt->AsioInterfaceSymLink.Buffer != NULL) {
         (VOID)IoSetDeviceInterfaceState(&DevExt->AsioInterfaceSymLink, FALSE);
         DevExt->AsioInterfaceEnabled = FALSE;
+    }
+    if (DevExt->CtrlInterfaceEnabled && DevExt->CtrlInterfaceSymLink.Buffer != NULL) {
+        (VOID)IoSetDeviceInterfaceState(&DevExt->CtrlInterfaceSymLink, FALSE);
+        DevExt->CtrlInterfaceEnabled = FALSE;
     }
 }
 
@@ -638,6 +713,20 @@ extern "C" NTSTATUS DsOrcaStartDevice(
         }
     }
 
+    if (devExt->CtrlInterfaceSymLink.Buffer == NULL) {
+        UNICODE_STRING ctrlRefStr;
+        RtlInitUnicodeString(&ctrlRefStr, DSORCA_CTRL_REF_STRING);
+        status = IoRegisterDeviceInterface(
+            devExt->Pdo,
+            &GUID_DEVINTERFACE_DSORCA_CONTROL,
+            &ctrlRefStr,
+            &devExt->CtrlInterfaceSymLink);
+        if (!NT_SUCCESS(status)) {
+            DsOrcaDevExtRelease(devExt);
+            return status;
+        }
+    }
+
     status = DsOrcaAsioInit(devExt);
     if (!NT_SUCCESS(status)) {
         DsOrcaDevExtRelease(devExt);
@@ -647,6 +736,13 @@ extern "C" NTSTATUS DsOrcaStartDevice(
     status = IoSetDeviceInterfaceState(&devExt->AsioInterfaceSymLink, TRUE);
     if (NT_SUCCESS(status)) {
         devExt->AsioInterfaceEnabled = TRUE;
+    }
+
+    if (NT_SUCCESS(status)) {
+        NTSTATUS ctrlStatus = IoSetDeviceInterfaceState(&devExt->CtrlInterfaceSymLink, TRUE);
+        if (NT_SUCCESS(ctrlStatus)) {
+            devExt->CtrlInterfaceEnabled = TRUE;
+        }
     }
 
     DsOrcaDevExtRelease(devExt);

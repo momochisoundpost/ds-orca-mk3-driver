@@ -539,7 +539,11 @@ NTSTATUS DsOrcaIsochStartLocked(
     InterlockedIncrement(&Engine->PendingUrbCount);
     InterlockedExchange(&Engine->IsochRunning, 1);
 
-    for (i = 0u; i < DSORCA_URB_RING_DEPTH; ++i) {
+    Engine->ActiveRingDepth = (InterlockedCompareExchange(&Engine->SafeModeEnabled, 0, 0) != 0)
+        ? DSORCA_URB_RING_MAX_DEPTH
+        : DSORCA_URB_RING_NORMAL_DEPTH;
+
+    for (i = 0u; i < Engine->ActiveRingDepth; ++i) {
         status = DsOrcaIsochSubmitSlot(Engine, &Engine->InRing[i]);
         if (!NT_SUCCESS(status)) {
             break;

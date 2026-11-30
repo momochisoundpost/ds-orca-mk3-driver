@@ -249,14 +249,18 @@ static NTSTATUS DsOrcaAsioIoctlGetCaps(
         rate = DSORCA_DEFAULT_SAMPLE_RATE;
     }
 
+    ULONG safeExtra = (InterlockedCompareExchange(&DevExt->UsbEngine.SafeModeEnabled, 0, 0) != 0)
+        ? ((rate * 4u + 999u) / 1000u)
+        : 0u;
+
     caps->input_channels = DSORCA_NUM_IN_CHANNELS;
     caps->output_channels = DSORCA_NUM_OUT_CHANNELS;
     caps->min_buffer_samples = DSORCA_MIN_BUFFER_SAMPLES;
     caps->max_buffer_samples = DSORCA_MAX_BUFFER_SAMPLES;
     caps->preferred_buffer_samples = DSORCA_DEFAULT_BUFFER_SAMPLES;
     caps->buffer_granularity = -1;
-    caps->input_latency_samples = DsOrcaAsioCalcInputLatencySamples(rate);
-    caps->output_latency_samples = DsOrcaAsioCalcOutputLatencySamples(rate);
+    caps->input_latency_samples = DsOrcaAsioCalcInputLatencySamples(rate) + safeExtra;
+    caps->output_latency_samples = DsOrcaAsioCalcOutputLatencySamples(rate) + safeExtra;
 
     *OutInfo = sizeof(DSORCA_CAPS);
     return STATUS_SUCCESS;
@@ -680,10 +684,28 @@ extern "C" NTSTATUS DsOrcaAsioHandleCreate(
 
     InterlockedExchange(&asio->SurpriseRemoved, 0);
     asio->OwningFileObject = fileObj;
+    asio->ClientPid = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
+    asio->ClientBits = IoIs32bitProcess(Irp) ? 32u : 64u;
+    RtlZeroMemory(asio->ClientName, sizeof(asio->ClientName));
+    RtlCopyMemory(asio->ClientName, L"ASIO Host", sizeof(L"ASIO Host"));
     fileObj->FsContext = (PVOID)(ULONG_PTR)DSORCA_ASIO_FILE_MAGIC;
     KeReleaseMutex(&asio->Mutex, FALSE);
 
     return DsOrcaAsioCompleteIrp(Irp, STATUS_SUCCESS, FILE_OPENED);
+}
+
+static VOID DsOrcaAsioResetSlotLocked(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt
+    )
+{
+    PDSORCA_ASIO_SLOT asio = &DevExt->Mixer.AsioSlot;
+
+    DsOrcaAsioReleaseResourcesLocked(DevExt);
+    asio->OwningFileObject = NULL;
+    asio->ClientPid = 0u;
+    asio->ClientBits = 0u;
+    RtlZeroMemory(asio->ClientName, sizeof(asio->ClientName));
+    InterlockedExchange(&asio->SurpriseRemoved, 0);
 }
 
 extern "C" NTSTATUS DsOrcaAsioHandleCleanup(
@@ -713,9 +735,7 @@ extern "C" NTSTATUS DsOrcaAsioHandleCleanup(
 
     KeWaitForSingleObject(&asio->Mutex, Executive, KernelMode, FALSE, NULL);
     if (fileObj == NULL || asio->OwningFileObject == fileObj) {
-        DsOrcaAsioReleaseResourcesLocked(DevExt);
-        asio->OwningFileObject = NULL;
-        InterlockedExchange(&asio->SurpriseRemoved, 0);
+        DsOrcaAsioResetSlotLocked(DevExt);
         KeReleaseMutex(&asio->Mutex, FALSE);
 
         /* Release ownership only after buffers/event/stream teardown is 100% finished. */
@@ -726,6 +746,99 @@ extern "C" NTSTATUS DsOrcaAsioHandleCleanup(
 
     /* Leave FileObject->FsContext tagged so IRP_MJ_CLOSE bypasses PortCls cleanly. */
     return DsOrcaAsioCompleteIrp(Irp, STATUS_SUCCESS, 0u);
+}
+
+static NTSTATUS DsOrcaAsioIoctlGetDeviceInfo(
+    _In_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ ULONG OutLen,
+    _Out_opt_ PVOID SysBuf,
+    _Out_ PULONG_PTR OutInfo
+    )
+{
+    DSORCA_DEVICE_INFO* info;
+    const DSORCA_USB_ENGINE* usb = &DevExt->UsbEngine;
+    const DSORCA_ASIO_SLOT* asio = &DevExt->Mixer.AsioSlot;
+    ULONG safeMode;
+
+    *OutInfo = 0u;
+    if (OutLen < sizeof(DSORCA_DEVICE_INFO) || SysBuf == NULL) {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    info = (DSORCA_DEVICE_INFO*)SysBuf;
+    RtlZeroMemory(info, sizeof(DSORCA_DEVICE_INFO));
+
+    safeMode = (InterlockedCompareExchange((volatile LONG*)&usb->SafeModeEnabled, 0, 0) != 0) ? 1u : 0u;
+    info->vendor_id = usb->VendorId;
+    info->product_id = usb->ProductId;
+    info->bcd_device = usb->BcdDevice;
+    info->usb_speed_high = 1u;
+    info->driver_version_packed = 0x00010100u;
+    info->safe_mode_enabled = safeMode;
+    info->asio_client_open = (InterlockedCompareExchange((volatile LONG*)&asio->ClientOpen, 0, 0) != 0) ? 1u : 0u;
+    info->asio_streaming = (InterlockedCompareExchange((volatile LONG*)&asio->Active, 0, 0) != 0) ? 1u : 0u;
+    info->asio_client_pid = asio->ClientPid;
+    info->asio_client_bits = asio->ClientBits;
+    info->wavert_render_active = (InterlockedCompareExchange((volatile LONG*)&DevExt->Mixer.WaveRtRender.Active, 0, 0) != 0) ? 1u : 0u;
+    info->wavert_capture_active = (InterlockedCompareExchange((volatile LONG*)&DevExt->Mixer.WaveRtCapture.Active, 0, 0) != 0) ? 1u : 0u;
+
+    RtlCopyMemory(info->manufacturer, usb->ManufacturerStr, sizeof(info->manufacturer));
+    RtlCopyMemory(info->product, usb->ProductStr, sizeof(info->product));
+    RtlCopyMemory(info->serial_number, usb->SerialNumberStr, sizeof(info->serial_number));
+    RtlCopyMemory(info->asio_client_name, asio->ClientName, sizeof(info->asio_client_name));
+
+    *OutInfo = sizeof(DSORCA_DEVICE_INFO);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS DsOrcaAsioIoctlSetSafeMode(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ ULONG InLen,
+    _In_opt_ PVOID SysBuf,
+    _Out_ PULONG_PTR OutInfo
+    )
+{
+    const DSORCA_SAFE_MODE_REQ* req;
+
+    *OutInfo = 0u;
+    if (InLen < sizeof(DSORCA_SAFE_MODE_REQ) || SysBuf == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    req = (const DSORCA_SAFE_MODE_REQ*)SysBuf;
+    InterlockedExchange(&DevExt->UsbEngine.SafeModeEnabled, req->safe_mode_enabled ? 1 : 0);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS DsOrcaAsioIoctlSetAsioClientInfo(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ ULONG InLen,
+    _In_opt_ PVOID SysBuf,
+    _Out_ PULONG_PTR OutInfo
+    )
+{
+    const DSORCA_ASIO_CLIENT_INFO_REQ* req;
+    DSORCA_ASIO_SLOT* asio = &DevExt->Mixer.AsioSlot;
+
+    *OutInfo = 0u;
+    if (InLen < sizeof(DSORCA_ASIO_CLIENT_INFO_REQ) || SysBuf == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    req = (const DSORCA_ASIO_CLIENT_INFO_REQ*)SysBuf;
+    RtlCopyMemory(asio->ClientName, req->client_name, sizeof(asio->ClientName));
+    asio->ClientName[RTL_NUMBER_OF(asio->ClientName) - 1u] = L'\0';
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS DsOrcaAsioIoctlResetXruns(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _Out_ PULONG_PTR OutInfo
+    )
+{
+    *OutInfo = 0u;
+    InterlockedExchange(&DevExt->UsbEngine.XrunCount, 0);
+    return STATUS_SUCCESS;
 }
 
 extern "C" NTSTATUS DsOrcaAsioHandleIoctl(
@@ -801,8 +914,142 @@ extern "C" NTSTATUS DsOrcaAsioHandleIoctl(
     case IOCTL_DSORCA_GET_STATUS:
         status = DsOrcaAsioIoctlGetStatus(DevExt, outLen, sysBuf, &info);
         break;
+    case IOCTL_DSORCA_GET_DEVICE_INFO:
+        status = DsOrcaAsioIoctlGetDeviceInfo(DevExt, outLen, sysBuf, &info);
+        break;
+    case IOCTL_DSORCA_SET_SAFE_MODE:
+        status = DsOrcaAsioIoctlSetSafeMode(DevExt, inLen, sysBuf, &info);
+        break;
+    case IOCTL_DSORCA_SET_ASIO_CLIENT_INFO:
+        status = DsOrcaAsioIoctlSetAsioClientInfo(DevExt, inLen, sysBuf, &info);
+        break;
+    case IOCTL_DSORCA_RESET_XRUNS:
+        status = DsOrcaAsioIoctlResetXruns(DevExt, &info);
+        break;
     default:
         status = STATUS_INVALID_DEVICE_REQUEST;
+        break;
+    }
+
+    KeReleaseMutex(&asio->Mutex, FALSE);
+    return DsOrcaAsioCompleteIrp(Irp, status, info);
+}
+
+extern "C" NTSTATUS DsOrcaCtrlHandleCreate(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ PIRP Irp
+    )
+{
+    PIO_STACK_LOCATION irpSp;
+    PFILE_OBJECT fileObj;
+
+    if (Irp == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    irpSp = IoGetCurrentIrpStackLocation(Irp);
+    fileObj = irpSp->FileObject;
+    if (DevExt == NULL || fileObj == NULL) {
+        return DsOrcaAsioCompleteIrp(Irp, STATUS_INVALID_PARAMETER, 0u);
+    }
+
+    if ((irpSp->Parameters.Create.Options & FILE_DIRECTORY_FILE) != 0u) {
+        return DsOrcaAsioCompleteIrp(Irp, STATUS_NOT_A_DIRECTORY, 0u);
+    }
+
+    if (!DevExt->UsbInitialized || !DevExt->CtrlInterfaceEnabled) {
+        NTSTATUS notReadyStatus = (InterlockedCompareExchange(&DevExt->UsbEngine.DeviceRemoved, 0, 0) != 0)
+            ? STATUS_DEVICE_REMOVED
+            : STATUS_DEVICE_NOT_READY;
+        return DsOrcaAsioCompleteIrp(Irp, notReadyStatus, 0u);
+    }
+
+    if (InterlockedCompareExchange(&DevExt->UsbEngine.DeviceRemoved, 0, 0) != 0) {
+        return DsOrcaAsioCompleteIrp(Irp, STATUS_DEVICE_REMOVED, 0u);
+    }
+
+    DsOrcaDevExtAddRef(DevExt);
+    fileObj->FsContext2 = DevExt;
+    fileObj->FsContext = (PVOID)(ULONG_PTR)DSORCA_CTRL_FILE_MAGIC;
+    InterlockedIncrement(&DevExt->CtrlOpenCount);
+
+    return DsOrcaAsioCompleteIrp(Irp, STATUS_SUCCESS, FILE_OPENED);
+}
+
+extern "C" NTSTATUS DsOrcaCtrlHandleCleanup(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ PIRP Irp
+    )
+{
+    if (Irp == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (DevExt != NULL) {
+        InterlockedDecrement(&DevExt->CtrlOpenCount);
+    }
+
+    return DsOrcaAsioCompleteIrp(Irp, STATUS_SUCCESS, 0u);
+}
+
+extern "C" NTSTATUS DsOrcaCtrlHandleIoctl(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ PIRP Irp
+    )
+{
+    PIO_STACK_LOCATION irpSp;
+    PDSORCA_ASIO_SLOT asio;
+    ULONG code;
+    ULONG inLen;
+    ULONG outLen;
+    PVOID sysBuf;
+    ULONG_PTR info = 0u;
+    NTSTATUS status;
+
+    if (Irp == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (DevExt == NULL) {
+        return DsOrcaAsioCompleteIrp(Irp, STATUS_DEVICE_REMOVED, 0u);
+    }
+
+    irpSp = IoGetCurrentIrpStackLocation(Irp);
+    asio = &DevExt->Mixer.AsioSlot;
+    if (!asio->Initialized) {
+        return DsOrcaAsioCompleteIrp(Irp, STATUS_INVALID_DEVICE_STATE, 0u);
+    }
+
+    code = irpSp->Parameters.DeviceIoControl.IoControlCode;
+    inLen = irpSp->Parameters.DeviceIoControl.InputBufferLength;
+    outLen = irpSp->Parameters.DeviceIoControl.OutputBufferLength;
+    sysBuf = Irp->AssociatedIrp.SystemBuffer;
+
+    KeWaitForSingleObject(&asio->Mutex, Executive, KernelMode, FALSE, NULL);
+
+    if (DsOrcaAsioIsRemovedLocked(DevExt)) {
+        KeReleaseMutex(&asio->Mutex, FALSE);
+        return DsOrcaAsioCompleteIrp(Irp, STATUS_DEVICE_REMOVED, 0u);
+    }
+
+    switch (code) {
+    case IOCTL_DSORCA_GET_CAPS:
+        status = DsOrcaAsioIoctlGetCaps(DevExt, outLen, sysBuf, &info);
+        break;
+    case IOCTL_DSORCA_GET_STATUS:
+        status = DsOrcaAsioIoctlGetStatus(DevExt, outLen, sysBuf, &info);
+        break;
+    case IOCTL_DSORCA_GET_DEVICE_INFO:
+        status = DsOrcaAsioIoctlGetDeviceInfo(DevExt, outLen, sysBuf, &info);
+        break;
+    case IOCTL_DSORCA_SET_SAFE_MODE:
+        status = DsOrcaAsioIoctlSetSafeMode(DevExt, inLen, sysBuf, &info);
+        break;
+    case IOCTL_DSORCA_RESET_XRUNS:
+        status = DsOrcaAsioIoctlResetXruns(DevExt, &info);
+        break;
+    default:
+        status = STATUS_ACCESS_DENIED;
         break;
     }
 

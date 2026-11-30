@@ -782,6 +782,142 @@ NTSTATUS DsOrcaUsbEnsureStreamingLocked(
     return STATUS_SUCCESS;
 }
 
+static VOID DsOrcaUsbFetchStringDescriptor(
+    _In_ PDSORCA_USB_ENGINE Engine,
+    _In_ UCHAR Index,
+    _In_ USHORT LangId,
+    _Out_writes_(OutChars) PWCHAR OutBuf,
+    _In_ ULONG OutChars
+    )
+{
+    PURB urb;
+    PUCHAR rawBuf;
+    PUSB_STRING_DESCRIPTOR strDesc;
+    NTSTATUS status;
+
+    if (Index == 0u || OutChars == 0u) {
+        return;
+    }
+
+    urb = (PURB)DsOrcaAllocNonPaged(sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST));
+    rawBuf = (PUCHAR)DsOrcaAllocNonPaged(MAXIMUM_USB_STRING_LENGTH);
+    if (urb == NULL || rawBuf == NULL) {
+        if (urb != NULL) ExFreePoolWithTag(urb, DSORCA_POOL_TAG);
+        if (rawBuf != NULL) ExFreePoolWithTag(rawBuf, DSORCA_POOL_TAG);
+        return;
+    }
+
+    RtlZeroMemory(urb, sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST));
+    RtlZeroMemory(rawBuf, MAXIMUM_USB_STRING_LENGTH);
+    UsbBuildGetDescriptorRequest(
+        urb,
+        (USHORT)sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST),
+        USB_STRING_DESCRIPTOR_TYPE,
+        Index,
+        LangId,
+        rawBuf,
+        NULL,
+        MAXIMUM_USB_STRING_LENGTH,
+        NULL);
+
+    status = DsOrcaUsbSubmitUrbSync(Engine->LowerDo, urb, 1000u);
+    if (NT_SUCCESS(status)) {
+        strDesc = (PUSB_STRING_DESCRIPTOR)rawBuf;
+        if (strDesc->bDescriptorType == USB_STRING_DESCRIPTOR_TYPE && strDesc->bLength > 2u) {
+            ULONG chars = (ULONG)(strDesc->bLength - 2u) / sizeof(WCHAR);
+            if (chars >= OutChars) {
+                chars = OutChars - 1u;
+            }
+            if (chars > 0u) {
+                RtlCopyMemory(OutBuf, strDesc->bString, chars * sizeof(WCHAR));
+                OutBuf[chars] = L'\0';
+            }
+        }
+    }
+
+    ExFreePoolWithTag(rawBuf, DSORCA_POOL_TAG);
+    ExFreePoolWithTag(urb, DSORCA_POOL_TAG);
+}
+
+static VOID DsOrcaUsbCacheDeviceAndStringDescriptors(
+    _Inout_ PDSORCA_USB_ENGINE Engine
+    )
+{
+    PURB urb;
+    PUSB_DEVICE_DESCRIPTOR devDesc;
+    PUCHAR langBuf;
+    USHORT langId = 0x0409u;
+    NTSTATUS status;
+
+    RtlCopyMemory(Engine->ManufacturerStr, L"Dolphin Sound", sizeof(L"Dolphin Sound"));
+    RtlCopyMemory(Engine->ProductStr, L"DS-ORCA MK3", sizeof(L"DS-ORCA MK3"));
+    Engine->SerialNumberStr[0] = L'\0';
+
+    urb = (PURB)DsOrcaAllocNonPaged(sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST));
+    devDesc = (PUSB_DEVICE_DESCRIPTOR)DsOrcaAllocNonPaged(sizeof(USB_DEVICE_DESCRIPTOR));
+    if (urb == NULL || devDesc == NULL) {
+        if (urb != NULL) ExFreePoolWithTag(urb, DSORCA_POOL_TAG);
+        if (devDesc != NULL) ExFreePoolWithTag(devDesc, DSORCA_POOL_TAG);
+        return;
+    }
+
+    RtlZeroMemory(urb, sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST));
+    RtlZeroMemory(devDesc, sizeof(USB_DEVICE_DESCRIPTOR));
+    UsbBuildGetDescriptorRequest(
+        urb,
+        (USHORT)sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST),
+        USB_DEVICE_DESCRIPTOR_TYPE,
+        0u,
+        0u,
+        devDesc,
+        NULL,
+        sizeof(USB_DEVICE_DESCRIPTOR),
+        NULL);
+
+    status = DsOrcaUsbSubmitUrbSync(Engine->LowerDo, urb, 1000u);
+    if (NT_SUCCESS(status)) {
+        Engine->VendorId = devDesc->idVendor;
+        Engine->ProductId = devDesc->idProduct;
+        Engine->BcdDevice = devDesc->bcdDevice;
+
+        langBuf = (PUCHAR)DsOrcaAllocNonPaged(64u);
+        if (langBuf != NULL) {
+            RtlZeroMemory(urb, sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST));
+            RtlZeroMemory(langBuf, 64u);
+            UsbBuildGetDescriptorRequest(
+                urb,
+                (USHORT)sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST),
+                USB_STRING_DESCRIPTOR_TYPE,
+                0u,
+                0u,
+                langBuf,
+                NULL,
+                64u,
+                NULL);
+            if (NT_SUCCESS(DsOrcaUsbSubmitUrbSync(Engine->LowerDo, urb, 1000u))) {
+                PUSB_STRING_DESCRIPTOR langDesc = (PUSB_STRING_DESCRIPTOR)langBuf;
+                if (langDesc->bDescriptorType == USB_STRING_DESCRIPTOR_TYPE && langDesc->bLength >= 4u) {
+                    langId = (USHORT)langDesc->bString[0];
+                }
+            }
+            ExFreePoolWithTag(langBuf, DSORCA_POOL_TAG);
+        }
+
+        DsOrcaUsbFetchStringDescriptor(
+            Engine, devDesc->iManufacturer, langId,
+            Engine->ManufacturerStr, RTL_NUMBER_OF(Engine->ManufacturerStr));
+        DsOrcaUsbFetchStringDescriptor(
+            Engine, devDesc->iProduct, langId,
+            Engine->ProductStr, RTL_NUMBER_OF(Engine->ProductStr));
+        DsOrcaUsbFetchStringDescriptor(
+            Engine, devDesc->iSerialNumber, langId,
+            Engine->SerialNumberStr, RTL_NUMBER_OF(Engine->SerialNumberStr));
+    }
+
+    ExFreePoolWithTag(devDesc, DSORCA_POOL_TAG);
+    ExFreePoolWithTag(urb, DSORCA_POOL_TAG);
+}
+
 NTSTATUS DsOrcaUsbInit(
     _In_ PDEVICE_OBJECT Pdo,
     _In_ PDEVICE_OBJECT LowerDo,
@@ -802,6 +938,7 @@ NTSTATUS DsOrcaUsbInit(
     Engine->Pdo = Pdo;
     Engine->LowerDo = LowerDo;
     Engine->ActiveSampleRate = DSORCA_DEFAULT_SAMPLE_RATE;
+    Engine->ActiveRingDepth = DSORCA_URB_RING_NORMAL_DEPTH;
 
     KeInitializeMutex(&Engine->ControlMutex, 0u);
     KeInitializeSpinLock(&Engine->OutCadenceLock);
@@ -840,6 +977,8 @@ NTSTATUS DsOrcaUsbInit(
         DsOrcaUsbCleanup(Engine);
         return status;
     }
+
+    DsOrcaUsbCacheDeviceAndStringDescriptors(Engine);
 
     return STATUS_SUCCESS;
 }

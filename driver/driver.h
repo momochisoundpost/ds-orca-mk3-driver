@@ -27,7 +27,9 @@ static __inline PVOID DsOrcaAllocNonPaged(
 #pragma warning(pop)
 }
 
-#define DSORCA_URB_RING_DEPTH        6u
+#define DSORCA_URB_RING_NORMAL_DEPTH 6u
+#define DSORCA_URB_RING_MAX_DEPTH    10u
+#define DSORCA_URB_RING_DEPTH        DSORCA_URB_RING_MAX_DEPTH
 #define DSORCA_UFRAMES_PER_URB       8u
 #define DSORCA_MAX_UFRAME_BYTES      156u
 #define DSORCA_MAX_FRAMES_PER_UFRAME 26u
@@ -118,8 +120,18 @@ struct _DSORCA_USB_ENGINE {
     volatile LONG64               CaptureFrames;
     volatile LONG                 XrunCount;
 
-    DSORCA_ISOCH_URB_CTX          OutRing[DSORCA_URB_RING_DEPTH];
-    DSORCA_ISOCH_URB_CTX          InRing[DSORCA_URB_RING_DEPTH];
+    volatile LONG                 SafeModeEnabled;
+    ULONG                         ActiveRingDepth;
+
+    USHORT                        VendorId;
+    USHORT                        ProductId;
+    USHORT                        BcdDevice;
+    WCHAR                         ManufacturerStr[64];
+    WCHAR                         ProductStr[64];
+    WCHAR                         SerialNumberStr[64];
+
+    DSORCA_ISOCH_URB_CTX          OutRing[DSORCA_URB_RING_MAX_DEPTH];
+    DSORCA_ISOCH_URB_CTX          InRing[DSORCA_URB_RING_MAX_DEPTH];
 };
 
 NTSTATUS DsOrcaUsbInit(
@@ -215,6 +227,7 @@ VOID DsOrcaIsochStopAndDrainLocked(
     );
 
 #define DSORCA_ASIO_FILE_MAGIC         0x4153494F4D4B3301ULL
+#define DSORCA_CTRL_FILE_MAGIC         0x4354524C4D4B3302ULL
 #define DSORCA_CAPTURE_FIFO_MAX_FRAMES 8192u
 #define DSORCA_MIXER_SCRATCH_FRAMES    512u
 #define DSORCA_WAVERT_MAX_EVENTS       4u
@@ -257,6 +270,9 @@ typedef struct _DSORCA_ASIO_SLOT {
     PKEVENT               SwitchEvent;
     INT32*                InCh[DSORCA_NUM_IN_CHANNELS][DSORCA_NUM_HALF_BUFFERS];
     INT32*                OutCh[DSORCA_NUM_OUT_CHANNELS][DSORCA_NUM_HALF_BUFFERS];
+    ULONG                 ClientPid;
+    ULONG                 ClientBits;
+    WCHAR                 ClientName[64];
 } DSORCA_ASIO_SLOT, *PDSORCA_ASIO_SLOT;
 
 typedef struct _DSORCA_WAVERT_PENDING {
@@ -338,6 +354,9 @@ typedef struct _DSORCA_DEVICE_EXT {
     PVOID                 AdapterPowerMgmt;
     UNICODE_STRING        AsioInterfaceSymLink;
     BOOLEAN               AsioInterfaceEnabled;
+    UNICODE_STRING        CtrlInterfaceSymLink;
+    BOOLEAN               CtrlInterfaceEnabled;
+    volatile LONG         CtrlOpenCount;
     BOOLEAN               UsbInitialized;
     BOOLEAN               SubdevicesRegistered;
     DSORCA_USB_ENGINE     UsbEngine;
@@ -412,6 +431,21 @@ NTSTATUS DsOrcaAsioHandleCleanup(
     );
 
 NTSTATUS DsOrcaAsioHandleIoctl(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ PIRP Irp
+    );
+
+NTSTATUS DsOrcaCtrlHandleCreate(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ PIRP Irp
+    );
+
+NTSTATUS DsOrcaCtrlHandleCleanup(
+    _Inout_ PDSORCA_DEVICE_EXT DevExt,
+    _In_ PIRP Irp
+    );
+
+NTSTATUS DsOrcaCtrlHandleIoctl(
     _Inout_ PDSORCA_DEVICE_EXT DevExt,
     _In_ PIRP Irp
     );

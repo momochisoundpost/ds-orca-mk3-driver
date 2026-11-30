@@ -363,8 +363,10 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
             bs->Header.MembersFlags = KSPROPERTY_MEMBER_STEPPEDRANGES;
             bs->Header.MembersSize = sizeof(KSPROPERTY_STEPPING_LONG);
             bs->Header.MembersCount = 1u;
-            bs->Header.Flags = KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL |
-                               KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_UNIFORM;
+            bs->Header.Flags = (PropertyRequest->Node == DSORCA_TOPO_NODE_CAP_VOLUME)
+                ? KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_UNIFORM
+                : (KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL |
+                   KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_UNIFORM);
 
             bs->Step.SteppingDelta = (ULONG)stepKs;
             bs->Step.Bounds.SignedMinimum = minKs;
