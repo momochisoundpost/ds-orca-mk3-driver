@@ -57,6 +57,16 @@ void SetListRow(HWND list, int row, const wchar_t* prop, const wchar_t* val)
     ListView_SetItemText(list, row, 1, const_cast<LPWSTR>(val));
 }
 
+void SetTextIfChanged(HWND hwnd, const wchar_t* text)
+{
+    if (!hwnd || !text) return;
+    wchar_t cur[256] = {};
+    GetWindowTextW(hwnd, cur, _countof(cur));
+    if (wcscmp(cur, text) != 0) {
+        SetWindowTextW(hwnd, text);
+    }
+}
+
 } // namespace
 
 HICON DsOrcaCreateStatusIcon(int sizePx, DsOrcaIconState state)
@@ -214,6 +224,7 @@ bool DsOrcaPanelUi::CreateControls(HWND parent, HINSTANCE hInst)
     }
 
     CreateTabPageControls(parent, hInst);
+    SetWindowPos(m_tabCtrl, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     SelectTab(0);
     return true;
 }
@@ -467,10 +478,14 @@ void DsOrcaPanelUi::UpdateSnapshot(const DsOrcaPanelSnapshot& snap)
     EnableWindow(m_stBtnReset, snap.connected ? TRUE : FALSE);
 
     // Buffer Settings tab
-    for (int i = 0; i < static_cast<int>(_countof(kBufferSizes)); ++i) {
-        if (kBufferSizes[i] == snap.preferredBufferSamples) {
-            SendMessageW(m_bufCombo, CB_SETCURSEL, static_cast<WPARAM>(i), 0);
-            break;
+    if (SendMessageW(m_bufCombo, CB_GETDROPPEDSTATE, 0, 0) == 0) {
+        for (int i = 0; i < static_cast<int>(_countof(kBufferSizes)); ++i) {
+            if (kBufferSizes[i] == snap.preferredBufferSamples) {
+                if (SendMessageW(m_bufCombo, CB_GETCURSEL, 0, 0) != i) {
+                    SendMessageW(m_bufCombo, CB_SETCURSEL, static_cast<WPARAM>(i), 0);
+                }
+                break;
+            }
         }
     }
     SendMessageW(m_bufChkSafe, BM_SETCHECK, snap.safeMode ? BST_CHECKED : BST_UNCHECKED, 0);

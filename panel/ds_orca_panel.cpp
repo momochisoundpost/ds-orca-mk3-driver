@@ -32,6 +32,7 @@ struct DsOrcaAppState {
     NOTIFYICONDATAW     nid;
     bool                trayAdded;
     bool                exiting;
+    bool                removePending;
     UINT                wmShowPanel;
     UINT                wmExitPanel;
     UINT                wmTaskbarCreated;
@@ -87,6 +88,12 @@ static int RunSelfTest()
     DsOrcaFormatLatencyText(544, 48000, buf, _countof(buf));
     if (wcscmp(buf, L"544 samples (11.33 ms)") != 0) {
         wprintf(L"FAIL: latency 544@48000 got '%s'\n", buf);
+        failures++;
+    }
+    // Base driver latency (288) + ASIO buffer (256) = 544 samples @ 48000 Hz
+    DsOrcaFormatLatencyText(288u + 256u, 48000, buf, _countof(buf));
+    if (wcscmp(buf, L"544 samples (11.33 ms)") != 0) {
+        wprintf(L"FAIL: latency with buffer got '%s'\n", buf);
         failures++;
     }
 
@@ -150,8 +157,31 @@ static void UpdateTrayAndWindowIcons(DsOrcaAppState* app)
     }
 }
 
+static bool IsOurDeviceChange(const DsOrcaAppState* app, LPARAM lParam)
+{
+    if (!app || lParam == 0) return false;
+    const auto* hdr = reinterpret_cast<const DEV_BROADCAST_HDR*>(lParam);
+    if (hdr->dbch_devicetype == DBT_DEVTYP_HANDLE) {
+        const auto* h = reinterpret_cast<const DEV_BROADCAST_HANDLE*>(lParam);
+        return app->backend.GetHandle() != INVALID_HANDLE_VALUE &&
+               h->dbch_handle == app->backend.GetHandle();
+    }
+    if (hdr->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE) {
+        const auto* di = reinterpret_cast<const DEV_BROADCAST_DEVICEINTERFACE_W*>(lParam);
+        return IsEqualGUID(di->dbcc_classguid, GUID_DEVINTERFACE_DSORCA_CONTROL) != FALSE;
+    }
+    return false;
+}
+
 static void RefreshSnapshotAndUi(DsOrcaAppState* app)
 {
+    if (app->removePending) {
+        ZeroMemory(&app->snapshot, sizeof(app->snapshot));
+        app->snapshot.connected = false;
+        app->ui.UpdateSnapshot(app->snapshot);
+        UpdateTrayAndWindowIcons(app);
+        return;
+    }
     app->backend.EnsureConnected(app->hwnd);
     app->backend.QuerySnapshot(&app->snapshot);
     app->ui.UpdateSnapshot(app->snapshot);
@@ -281,12 +311,24 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         return 0;
 
     case WM_DEVICECHANGE:
-        if (wParam == DBT_DEVICEQUERYREMOVE || wParam == DBT_DEVICEREMOVECOMPLETE) {
+        if (!IsOurDeviceChange(app, lParam)) {
+            return TRUE;
+        }
+        if (wParam == DBT_DEVICEQUERYREMOVE ||
+            wParam == DBT_DEVICEREMOVEPENDING ||
+            wParam == DBT_DEVICEREMOVECOMPLETE) {
+            app->removePending = true;
             app->backend.Disconnect();
             RefreshSnapshotAndUi(app);
             return TRUE;
         }
+        if (wParam == DBT_DEVICEQUERYREMOVEFAILED) {
+            app->removePending = false;
+            RefreshSnapshotAndUi(app);
+            return TRUE;
+        }
         if (wParam == DBT_DEVICEARRIVAL) {
+            app->removePending = false;
             RefreshSnapshotAndUi(app);
             app->volume.RefreshEndpoints();
             DsOrcaVolumeState vs = {};

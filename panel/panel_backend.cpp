@@ -255,6 +255,12 @@ bool DsOrcaPanelBackend::QuerySnapshot(DsOrcaPanelSnapshot* out)
         wcsncpy_s(out->asioClientName, info.asio_client_name, _TRUNCATE);
     }
 
+    if (out->connected) {
+        uint32_t asioBuf = out->asioClientOpen ? out->bufferSamples : out->preferredBufferSamples;
+        out->inputLatencySamples += asioBuf;
+        out->outputLatencySamples += asioBuf;
+    }
+
     return true;
 }
 
