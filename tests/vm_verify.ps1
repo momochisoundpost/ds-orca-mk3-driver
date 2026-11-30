@@ -1,0 +1,679 @@
+<#
+.SYNOPSIS
+    Automated & interactive verification harness for DS-ORCA MK3 on Windows 8.1 x64 VM.
+
+.DESCRIPTION
+    PowerShell 4.0-compatible verification script designed for Windows 8.1 x64 (Build 9600)
+    under Test Signing and Driver Verifier (ds_orca_uac2.sys):
+      1. Stages dist\ds-orca-mk3-driver and test binaries to C:\Temp\ds_orca_verify (avoiding UNC issues).
+      2. Optionally configures Driver Verifier (-SetupVerifier) and reports whether reboot is required.
+      3. Runs install.bat offline; verifies MI_00 -> ds_orca_uac2 and MI_03 -> HidUsb via Win32_PnPEntity.
+      4. Verifies WASAPI endpoints Speakers & Line (DS-ORCA MK3) and live capture packets (EP 0x81).
+      5. Runs continuous WASAPI Shared playback concurrently with ASIO 64-bit (44.1/48/96 kHz) & 32-bit WOW64.
+      6. Runs TerminateProcess crash-recovery test during concurrent WASAPI + ASIO streaming.
+      7. Unless -NonInteractive, prompts for USB surprise unplug/replug and Sleep/Resume recovery tests.
+      8. Audits verifier /query and System Event Log for bugchecks or ds_orca_uac2 errors.
+      9. Unless -KeepInstalled, runs uninstall.bat cleanly.
+#>
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $false)]
+    [string]$SourceRoot = '',
+
+    [Parameter(Mandatory = $false)]
+    [string]$StageDir = 'C:\Temp\ds_orca_verify',
+
+    [Parameter(Mandatory = $false)]
+    [string]$LogPath = '',
+
+    [Parameter(Mandatory = $false)]
+    [switch]$NonInteractive,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$SetupVerifier,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$KeepInstalled
+)
+
+$ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrEmpty($SourceRoot)) {
+    $SourceRoot = Split-Path -Parent $PSScriptRoot
+}
+
+$script:LogFiles = @()
+
+function Initialize-Logging {
+    param(
+        [Parameter(Mandatory = $true)][string]$PrimaryStageDir,
+        [Parameter(Mandatory = $false)][string]$ExtraLogPath
+    )
+    if (-not (Test-Path -LiteralPath $PrimaryStageDir)) {
+        New-Item -ItemType Directory -Path $PrimaryStageDir -Force | Out-Null
+    }
+    $primaryLog = Join-Path $PrimaryStageDir 'vm_verify.log'
+    [System.IO.File]::WriteAllText($primaryLog, '', [System.Text.Encoding]::UTF8)
+    $script:LogFiles = @($primaryLog)
+
+    if (-not [string]::IsNullOrEmpty($ExtraLogPath)) {
+        $extraResolved = $ExtraLogPath
+        if ($extraResolved -ne $primaryLog) {
+            $parentDir = Split-Path -Parent $extraResolved
+            if (-not [string]::IsNullOrEmpty($parentDir) -and -not (Test-Path -LiteralPath $parentDir)) {
+                New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+            }
+            [System.IO.File]::WriteAllText($extraResolved, '', [System.Text.Encoding]::UTF8)
+            $script:LogFiles += $extraResolved
+        }
+    }
+}
+
+function Write-Log {
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Message,
+        [Parameter(Mandatory = $false)][string]$Level = 'INFO',
+        [Parameter(Mandatory = $false)][ConsoleColor]$Color = [ConsoleColor]::Gray
+    )
+    $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    $line = if ($Level -eq 'RAW') { $Message } else { "[$ts][$Level] $Message" }
+    Write-Host $line -ForegroundColor $Color
+    foreach ($lf in $script:LogFiles) {
+        [System.IO.File]::AppendAllText($lf, $line + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
+    }
+}
+
+function Assert-Administrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw "Administrator privileges are required. Re-launch elevated PowerShell as Administrator."
+    }
+}
+
+function Invoke-NativeLogged {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $false)][string[]]$Arguments = @(),
+        [Parameter(Mandatory = $false)][string]$WorkingDirectory = '',
+        [Parameter(Mandatory = $true)][string]$Description,
+        [Parameter(Mandatory = $false)][switch]$AllowNonZero
+    )
+    Write-Log -Message "==> $Description" -Level 'STEP' -Color Cyan
+    $prevLoc = Get-Location
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $exitCode = -1
+    $lines = @()
+    try {
+        if (-not [string]::IsNullOrEmpty($WorkingDirectory)) {
+            Set-Location -LiteralPath $WorkingDirectory
+        }
+        $rawOut = & $FilePath @Arguments 2>&1
+        $exitCode = $LASTEXITCODE
+        if ($null -ne $rawOut) {
+            foreach ($item in $rawOut) {
+                $lines += $item.ToString()
+            }
+        }
+    }
+    finally {
+        $ErrorActionPreference = $prevPref
+        Set-Location -LiteralPath $prevLoc.Path
+    }
+
+    foreach ($ln in $lines) {
+        Write-Log -Message ("    " + $ln) -Level 'RAW' -Color DarkGray
+    }
+
+    if (-not $AllowNonZero -and $exitCode -ne 0) {
+        throw "$Description failed with exit code $exitCode."
+    }
+
+    return @{
+        ExitCode = $exitCode
+        Lines    = $lines
+        Text     = ($lines -join "`n")
+    }
+}
+
+function Invoke-BatchLogged {
+    param(
+        [Parameter(Mandatory = $true)][string]$BatchPath,
+        [Parameter(Mandatory = $true)][string]$WorkingDirectory,
+        [Parameter(Mandatory = $true)][string]$Description
+    )
+    return Invoke-NativeLogged `
+        -FilePath 'cmd.exe' `
+        -Arguments @('/d', '/c', "`"$BatchPath`"") `
+        -WorkingDirectory $WorkingDirectory `
+        -Description $Description
+}
+
+function Stage-VerificationFiles {
+    param(
+        [Parameter(Mandatory = $true)][string]$SrcRoot,
+        [Parameter(Mandatory = $true)][string]$DstStageDir
+    )
+    Write-Log -Message "Staging verification payload from '$SrcRoot' to '$DstStageDir'..." -Level 'STEP' -Color Cyan
+
+    $srcDist = Join-Path $SrcRoot 'dist\ds-orca-mk3-driver'
+    $srcAsio64 = Join-Path $SrcRoot 'build\asio_host_test64.exe'
+    $srcAsio32 = Join-Path $SrcRoot 'build\asio_host_test32.exe'
+    $srcWasapi = Join-Path $SrcRoot 'build\wasapi_player64.exe'
+
+    $dstDist = Join-Path $DstStageDir 'dist\ds-orca-mk3-driver'
+    $dstAsio64 = Join-Path $DstStageDir 'asio_host_test64.exe'
+    $dstAsio32 = Join-Path $DstStageDir 'asio_host_test32.exe'
+    $dstWasapi = Join-Path $DstStageDir 'wasapi_player64.exe'
+
+    $resolvedSrc = (Resolve-Path -LiteralPath $SrcRoot).ProviderPath.TrimEnd('\')
+    $resolvedDst = (Resolve-Path -LiteralPath $DstStageDir).ProviderPath.TrimEnd('\')
+
+    if ($resolvedSrc -ieq $resolvedDst) {
+        Write-Log -Message "Running directly from stage directory; verifying staged files..." -Level 'INFO'
+    } else {
+        foreach ($reqPath in @($srcDist, $srcAsio64, $srcAsio32, $srcWasapi)) {
+            if (-not (Test-Path -LiteralPath $reqPath)) {
+                throw "Missing required source artifact: $reqPath (run scripts\build_dist.ps1 first)."
+            }
+        }
+        if (Test-Path -LiteralPath $dstDist) {
+            Remove-Item -LiteralPath $dstDist -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $dstDist -Force | Out-Null
+        Copy-Item -Path (Join-Path $srcDist '*') -Destination $dstDist -Recurse -Force
+        Copy-Item -LiteralPath $srcAsio64 -Destination $dstAsio64 -Force
+        Copy-Item -LiteralPath $srcAsio32 -Destination $dstAsio32 -Force
+        Copy-Item -LiteralPath $srcWasapi -Destination $dstWasapi -Force
+    }
+
+    $requiredStaged = @(
+        (Join-Path $dstDist 'install.bat'),
+        (Join-Path $dstDist 'uninstall.bat'),
+        (Join-Path $dstDist 'ds_orca_uac2.inf'),
+        (Join-Path $dstDist 'ds_orca_uac2.sys'),
+        (Join-Path $dstDist 'ds_orca_uac2.cat'),
+        (Join-Path $dstDist 'ds_orca_asio64.dll'),
+        (Join-Path $dstDist 'ds_orca_asio32.dll'),
+        (Join-Path $dstDist 'ds_orca_test_root.cer'),
+        $dstAsio64,
+        $dstAsio32,
+        $dstWasapi
+    )
+    foreach ($f in $requiredStaged) {
+        if (-not (Test-Path -LiteralPath $f)) {
+            throw "Missing staged artifact: $f"
+        }
+    }
+
+    Write-Log -Message "[PASS] Staged driver bundle and verification EXEs to $DstStageDir" -Level 'PASS' -Color Green
+    return @{
+        DistDir    = $dstDist
+        InstallBat = (Join-Path $dstDist 'install.bat')
+        UninstBat  = (Join-Path $dstDist 'uninstall.bat')
+        Asio64     = $dstAsio64
+        Asio32     = $dstAsio32
+        Wasapi64   = $dstWasapi
+    }
+}
+
+function Get-DsOrcaPnpState {
+    $all = @(Get-WmiObject -Class Win32_PnPEntity -Filter "DeviceID LIKE 'USB\\VID_0D8C&PID_0270%'")
+    $mi00 = $null
+    $mi03 = $null
+    foreach ($dev in $all) {
+        if ($dev.DeviceID -like 'USB\VID_0D8C&PID_0270&MI_00*') {
+            $mi00 = $dev
+        } elseif ($dev.DeviceID -like 'USB\VID_0D8C&PID_0270&MI_03*') {
+            $mi03 = $dev
+        }
+    }
+    return @{
+        All  = $all
+        Mi00 = $mi00
+        Mi03 = $mi03
+    }
+}
+
+function Wait-DsOrcaPnpReady {
+    param(
+        [Parameter(Mandatory = $false)][int]$TimeoutSeconds = 15
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $lastState = $null
+    while ((Get-Date) -lt $deadline) {
+        $st = Get-DsOrcaPnpState
+        $lastState = $st
+        if ($null -ne $st.Mi00 -and $null -ne $st.Mi03) {
+            $mi00Ok = ($st.Mi00.Service -ieq 'ds_orca_uac2') -and ($st.Mi00.ConfigManagerErrorCode -eq 0) -and ($st.Mi00.Status -ieq 'OK')
+            $mi03Ok = ($st.Mi03.Service -ieq 'HidUsb') -and ($st.Mi03.ConfigManagerErrorCode -eq 0) -and ($st.Mi03.Status -ieq 'OK')
+            if ($mi00Ok -and $mi03Ok) {
+                Write-Log -Message ("[PASS] PnP MI_00 bound: Service={0}, Status={1}, Err={2}, Id={3}" -f $st.Mi00.Service, $st.Mi00.Status, $st.Mi00.ConfigManagerErrorCode, $st.Mi00.DeviceID) -Level 'PASS' -Color Green
+                Write-Log -Message ("[PASS] PnP MI_03 bound: Service={0}, Status={1}, Err={2}, Id={3}" -f $st.Mi03.Service, $st.Mi03.Status, $st.Mi03.ConfigManagerErrorCode, $st.Mi03.DeviceID) -Level 'PASS' -Color Green
+                return
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+
+    Write-Log -Message "PnP timeout details for USB\VID_0D8C&PID_0270:" -Level 'ERROR' -Color Red
+    if ($null -ne $lastState -and $lastState.All.Count -gt 0) {
+        foreach ($dev in $lastState.All) {
+            Write-Log -Message ("  DeviceID={0} Service={1} Status={2} ConfigMgrErr={3} Name={4}" -f $dev.DeviceID, $dev.Service, $dev.Status, $dev.ConfigManagerErrorCode, $dev.Name) -Level 'ERROR' -Color Red
+        }
+        throw "PnP verification failed: expected MI_00 -> ds_orca_uac2 and MI_03 -> HidUsb with Status=OK."
+    } else {
+        Write-Log -Message "  No USB\VID_0D8C&PID_0270 Win32_PnPEntity instances found. Check VMware USB passthrough." -Level 'ERROR' -Color Red
+        throw "PnP verification failed: DS-ORCA MK3 USB device (USB\VID_0D8C&PID_0270) is not attached to the VM. Connect the USB device in VMware Removable Devices and retry."
+    }
+}
+
+function Clear-PreExistingDriverPackages {
+    Write-Log -Message "==> Checking pnputil -e for previously published DS-ORCA / Dolphin Sound packages..." -Level 'STEP' -Color Cyan
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $pnpLines = @()
+    try {
+        $rawPnp = & pnputil.exe -e 2>&1
+        if ($null -ne $rawPnp) {
+            foreach ($item in $rawPnp) {
+                $pnpLines += $item.ToString()
+            }
+        }
+    }
+    finally {
+        $ErrorActionPreference = $prevPref
+    }
+
+    $matchingOems = New-Object System.Collections.Generic.List[string]
+    $currentOem = $null
+    $currentBlockMatches = $false
+    foreach ($ln in $pnpLines) {
+        if ($ln -match '^\s*$') {
+            if ($currentOem -and $currentBlockMatches -and -not $matchingOems.Contains($currentOem)) {
+                $matchingOems.Add($currentOem)
+            }
+            $currentOem = $null
+            $currentBlockMatches = $false
+            continue
+        }
+        if ($ln -match '(oem\d+\.inf)') {
+            if ($currentOem -and $currentBlockMatches -and -not $matchingOems.Contains($currentOem)) {
+                $matchingOems.Add($currentOem)
+            }
+            $currentOem = $matches[1].ToLowerInvariant()
+            $currentBlockMatches = $false
+        }
+        if ($ln -match 'Dolphin Sound|DS-ORCA|ds_orca_uac2') {
+            $currentBlockMatches = $true
+        }
+    }
+    if ($currentOem -and $currentBlockMatches -and -not $matchingOems.Contains($currentOem)) {
+        $matchingOems.Add($currentOem)
+    }
+
+    $infDir = Join-Path $env:SystemRoot 'INF'
+    if (Test-Path -LiteralPath $infDir) {
+        $infMatches = @(Get-ChildItem -LiteralPath $infDir -Filter 'oem*.inf' -File -ErrorAction SilentlyContinue |
+            Select-String -Pattern 'ds_orca_uac2\.sys|Dolphin Sound' -List -ErrorAction SilentlyContinue)
+        foreach ($m in $infMatches) {
+            $oemName = $m.Filename.ToLowerInvariant()
+            if (-not $matchingOems.Contains($oemName)) {
+                $matchingOems.Add($oemName)
+            }
+        }
+    }
+
+    if ($matchingOems.Count -eq 0) {
+        Write-Log -Message "[INFO] No pre-existing DS-ORCA / Dolphin Sound OEM packages found in Driver Store." -Level 'INFO'
+        return
+    }
+
+    Write-Log -Message ("Pre-existing DS-ORCA / Dolphin Sound Driver Store package(s) found: {0}; uninstalling via pnputil -f -d..." -f ($matchingOems -join ', ')) -Level 'INFO' -Color Yellow
+    foreach ($oem in $matchingOems) {
+        $del = Invoke-NativeLogged -FilePath 'pnputil.exe' -Arguments @('-f', '-d', $oem) -Description "Pre-uninstall existing Driver Store package $oem" -AllowNonZero
+        if ($del.ExitCode -ne 0) {
+            Write-Log -Message "[WARN] pnputil -f -d $oem exited with code $($del.ExitCode)." -Level 'WARN' -Color Yellow
+        } else {
+            Write-Log -Message "[PASS] Pre-uninstalled existing OEM package $oem" -Level 'PASS' -Color Green
+        }
+    }
+    Start-Sleep -Seconds 3
+}
+
+function Wait-WasapiEndpointsActive {
+    param(
+        [Parameter(Mandatory = $true)][string]$WasapiExe,
+        [Parameter(Mandatory = $false)][int]$TimeoutSeconds = 15
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $lastRes = $null
+    while ((Get-Date) -lt $deadline) {
+        $res = Invoke-NativeLogged -FilePath $WasapiExe -Arguments @('--check-endpoints') -Description 'Check WASAPI DS-ORCA MK3 endpoints' -AllowNonZero
+        $lastRes = $res
+        if ($res.ExitCode -eq 0) {
+            Write-Log -Message "[PASS] WASAPI Speakers and Line endpoints active" -Level 'PASS' -Color Green
+            return
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw "WASAPI endpoints did not become active within ${TimeoutSeconds}s (last exit=$($lastRes.ExitCode))."
+}
+
+function Start-BackgroundWasapiPlay {
+    param(
+        [Parameter(Mandatory = $true)][string]$WasapiExe,
+        [Parameter(Mandatory = $true)][int]$Seconds,
+        [Parameter(Mandatory = $true)][string]$Tag,
+        [Parameter(Mandatory = $true)][string]$WorkDir
+    )
+    $readyFile = Join-Path $WorkDir ("wasapi_ready_{0}.txt" -f $Tag)
+    $outLog = Join-Path $WorkDir ("wasapi_play_{0}.out.log" -f $Tag)
+    $errLog = Join-Path $WorkDir ("wasapi_play_{0}.err.log" -f $Tag)
+    foreach ($f in @($readyFile, $outLog, $errLog)) {
+        if (Test-Path -LiteralPath $f) {
+            Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    Write-Log -Message "Starting background wasapi_player64.exe --play --seconds $Seconds ($Tag)..." -Level 'STEP' -Color Cyan
+    $proc = Start-Process `
+        -FilePath $WasapiExe `
+        -ArgumentList @('--play', '--seconds', "$Seconds", '--ready-file', "`"$readyFile`"") `
+        -WorkingDirectory $WorkDir `
+        -RedirectStandardOutput $outLog `
+        -RedirectStandardError $errLog `
+        -NoNewWindow `
+        -PassThru
+    $null = $proc.Handle
+
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        if ($proc.HasExited) {
+            $errText = if (Test-Path -LiteralPath $errLog) { [System.IO.File]::ReadAllText($errLog) } else { '' }
+            $outText = if (Test-Path -LiteralPath $outLog) { [System.IO.File]::ReadAllText($outLog) } else { '' }
+            throw "Background WASAPI playback ($Tag) exited prematurely (exit=$($proc.ExitCode)):`n$outText`n$errText"
+        }
+        if (Test-Path -LiteralPath $readyFile) {
+            Write-Log -Message "[INFO] Background WASAPI playback ($Tag, PID=$($proc.Id)) is actively streaming." -Level 'INFO'
+            return @{
+                Process   = $proc
+                ReadyFile = $readyFile
+                OutLog    = $outLog
+                ErrLog    = $errLog
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+
+    if (-not $proc.HasExited) {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    }
+    throw "Timed out waiting for background WASAPI playback ($Tag) to enter streaming state."
+}
+
+function Complete-BackgroundWasapiPlay {
+    param(
+        [Parameter(Mandatory = $true)]$HandleObj,
+        [Parameter(Mandatory = $true)][int]$TimeoutMs,
+        [Parameter(Mandatory = $true)][string]$Tag
+    )
+    $proc = $HandleObj.Process
+    if (-not $proc.HasExited) {
+        Write-Log -Message "Waiting for background WASAPI playback ($Tag) to finish..." -Level 'INFO'
+        $exited = $proc.WaitForExit($TimeoutMs)
+        if (-not $exited) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            throw "Background WASAPI playback ($Tag) timed out after ${TimeoutMs}ms."
+        }
+    }
+
+    foreach ($logFile in @($HandleObj.OutLog, $HandleObj.ErrLog)) {
+        if (Test-Path -LiteralPath $logFile) {
+            $lines = Get-Content -LiteralPath $logFile -ErrorAction SilentlyContinue
+            foreach ($ln in $lines) {
+                Write-Log -Message ("    [wasapi:$Tag] $ln") -Level 'RAW' -Color DarkGray
+            }
+        }
+    }
+
+    if ($proc.ExitCode -ne 0) {
+        throw "Background WASAPI playback ($Tag) failed with exit code $($proc.ExitCode)."
+    }
+    Write-Log -Message "[PASS] Background WASAPI playback ($Tag) stayed uninterrupted and exited 0" -Level 'PASS' -Color Green
+}
+
+function Stop-BackgroundProcessSafe {
+    param($HandleObj)
+    if ($null -eq $HandleObj -or $null -eq $HandleObj.Process) {
+        return
+    }
+    $p = $HandleObj.Process
+    if (-not $p.HasExited) {
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        $null = $p.WaitForExit(5000)
+    }
+}
+
+function Invoke-VerifierConfigure {
+    Write-Log -Message "Configuring Driver Verifier standard flags on ds_orca_uac2.sys..." -Level 'STEP' -Color Cyan
+    $null = Invoke-NativeLogged -FilePath 'verifier.exe' -Arguments @('/query') -Description 'Query current Driver Verifier status' -AllowNonZero
+
+    $cfg = Invoke-NativeLogged -FilePath 'verifier.exe' -Arguments @('/standard', '/driver', 'ds_orca_uac2.sys') -Description 'Run verifier /standard /driver ds_orca_uac2.sys' -AllowNonZero
+    $null = Invoke-NativeLogged -FilePath 'verifier.exe' -Arguments @('/querysettings') -Description 'Query configured Driver Verifier registry settings' -AllowNonZero
+    $null = Invoke-NativeLogged -FilePath 'verifier.exe' -Arguments @('/query') -Description 'Query runtime Driver Verifier status' -AllowNonZero
+
+    $rebootRequired = ($cfg.ExitCode -eq 2) -or ($cfg.Text -match 'restart|reboot')
+    if ($cfg.ExitCode -ne 0 -and $cfg.ExitCode -ne 2) {
+        throw "verifier /standard /driver ds_orca_uac2.sys failed with unexpected exit code $($cfg.ExitCode)."
+    }
+
+    if ($rebootRequired) {
+        Write-Log -Message "Driver Verifier Reboot Required: YES" -Level 'WARN' -Color Yellow
+        Write-Log -Message "Run 'shutdown /r /t 0' to activate Driver Verifier on ds_orca_uac2.sys, then re-run tests\vm_verify.ps1." -Level 'WARN' -Color Yellow
+        return $true
+    } else {
+        Write-Log -Message "Driver Verifier Reboot Required: NO (settings unchanged / already active since last boot)" -Level 'PASS' -Color Green
+        return $false
+    }
+}
+
+function Invoke-EventLogAndVerifierAudit {
+    param(
+        [Parameter(Mandatory = $true)][datetime]$SinceTime
+    )
+    $vq = Invoke-NativeLogged -FilePath 'verifier.exe' -Arguments @('/query') -Description 'Audit Driver Verifier /query' -AllowNonZero
+    if ($vq.Text -match 'ds_orca_uac2\.sys') {
+        Write-Log -Message "[PASS] Driver Verifier confirmed active on ds_orca_uac2.sys" -Level 'PASS' -Color Green
+    } else {
+        Write-Log -Message "[WARN] ds_orca_uac2.sys is not currently listed in verifier /query (pass -SetupVerifier and reboot to enable)." -Level 'WARN' -Color Yellow
+    }
+
+    Write-Log -Message "==> Auditing System Event Log since $($SinceTime.ToString('yyyy-MM-dd HH:mm:ss'))" -Level 'STEP' -Color Cyan
+    $events = @(Get-EventLog -LogName System -After $SinceTime -ErrorAction SilentlyContinue)
+    $badEvents = @()
+    foreach ($ev in $events) {
+        $isBugCheck = ($ev.EventID -eq 1001 -and ($ev.Source -match 'BugCheck|WER-SystemErrorReporting'))
+        $isPowerCrash = ($ev.EventID -eq 41 -and $ev.Source -match 'Kernel-Power')
+        $isDriverErr = (($ev.Source -match 'ds_orca') -and ($ev.EntryType -eq 'Error'))
+        $isMsgDriverErr = (($ev.EntryType -eq 'Error' -or $ev.EntryType -eq 'FailureAudit') -and ($ev.Message -match 'ds_orca_uac2|BugCheck'))
+        if ($isBugCheck -or $isPowerCrash -or $isDriverErr -or $isMsgDriverErr) {
+            $badEvents += $ev
+        }
+    }
+
+    Write-Log -Message "[INFO] Inspected $($events.Count) System event(s); suspicious bugcheck/driver errors = $($badEvents.Count)" -Level 'INFO'
+    if ($badEvents.Count -gt 0) {
+        foreach ($b in $badEvents) {
+            Write-Log -Message ("  [EVENT FAIL] Time={0} ID={1} Source={2} Type={3} Msg={4}" -f $b.TimeGenerated, $b.EventID, $b.Source, $b.EntryType, ($b.Message -replace '\r?\n', ' ')) -Level 'ERROR' -Color Red
+        }
+        throw "System Event Log audit detected $($badEvents.Count) bugcheck or ds_orca_uac2 error event(s)."
+    }
+    Write-Log -Message "[PASS] Zero BugCheck (1001) or ds_orca_uac2 driver errors in System Event Log" -Level 'PASS' -Color Green
+}
+
+$bgPlay1 = $null
+$bgPlay2 = $null
+$bgPlay3 = $null
+$runStartTime = Get-Date
+
+try {
+    Assert-Administrator
+    Initialize-Logging -PrimaryStageDir $StageDir -ExtraLogPath $LogPath
+
+    Write-Log -Message "=== DS-ORCA MK3 Windows 8.1 x64 Verification Harness ===" -Level 'INFO' -Color White
+    Write-Log -Message ("PowerShell={0} OS={1} StageDir={2} NonInteractive={3}" -f $PSVersionTable.PSVersion, [System.Environment]::OSVersion.VersionString, $StageDir, [bool]$NonInteractive) -Level 'INFO'
+
+    # Check Test Signing status
+    $bcd = Invoke-NativeLogged -FilePath 'bcdedit.exe' -Arguments @('/enum', '{current}') -Description 'Check bcdedit testsigning state' -AllowNonZero
+    if ($bcd.Text -match 'testsigning\s+Yes') {
+        Write-Log -Message "[PASS] bcdedit testsigning = Yes" -Level 'PASS' -Color Green
+    } else {
+        Write-Log -Message "[WARN] bcdedit testsigning does NOT appear to be Yes; driver load may fail." -Level 'WARN' -Color Yellow
+    }
+
+    if ($SetupVerifier) {
+        $needReboot = Invoke-VerifierConfigure
+        if ($needReboot) {
+            Write-Log -Message "Exiting cleanly after configuring Driver Verifier (reboot required before live verification)." -Level 'INFO' -Color Yellow
+            exit 0
+        }
+    }
+
+    $staged = Stage-VerificationFiles -SrcRoot $SourceRoot -DstStageDir $StageDir
+
+    # 0. Pre-uninstall any previously published DS-ORCA / Dolphin Sound OEM package so fresh DriverVer 1.0.0.0 .sys is always installed
+    Clear-PreExistingDriverPackages
+
+    # 1. Offline Install & PnP Check
+    Invoke-BatchLogged -BatchPath $staged.InstallBat -WorkingDirectory $staged.DistDir -Description 'Run offline install.bat' | Out-Null
+    Wait-DsOrcaPnpReady -TimeoutSeconds 15
+
+    # 2. WASAPI Endpoints & Live Capture Packet Check (EP 0x81)
+    Wait-WasapiEndpointsActive -WasapiExe $staged.Wasapi64 -TimeoutSeconds 15
+    Invoke-NativeLogged -FilePath $staged.Wasapi64 -Arguments @('--verify-capture-live', '--seconds', '2') -Description 'Verify live WASAPI capture packets on Line (DS-ORCA MK3)' | Out-Null
+    Write-Log -Message "[PASS] Live capture packets verified (no EP 0x81 stall)" -Level 'PASS' -Color Green
+
+    # 3. Multi-Client Concurrent WASAPI Shared + ASIO (44.1 / 48 / 96 kHz + 32-bit WOW64)
+    $bgPlay1 = Start-BackgroundWasapiPlay -WasapiExe $staged.Wasapi64 -Seconds 45 -Tag 'multiclient' -WorkDir $StageDir
+    $asioCases = @(
+        @{ Exe = $staged.Asio64; Args = @('--live', '--rate', '44100', '--buffer', '256', '--no-panel'); Desc = 'ASIO x64 live @ 44100 Hz (concurrent with WASAPI)' },
+        @{ Exe = $staged.Asio64; Args = @('--live', '--rate', '48000', '--buffer', '256', '--no-panel'); Desc = 'ASIO x64 live @ 48000 Hz (concurrent with WASAPI)' },
+        @{ Exe = $staged.Asio64; Args = @('--live', '--rate', '96000', '--buffer', '256', '--no-panel'); Desc = 'ASIO x64 live @ 96000 Hz (concurrent with WASAPI)' },
+        @{ Exe = $staged.Asio32; Args = @('--live', '--rate', '48000', '--buffer', '256', '--no-panel'); Desc = 'ASIO x86 WOW64 live @ 48000 Hz (concurrent with WASAPI)' }
+    )
+    foreach ($case in $asioCases) {
+        if ($bgPlay1.Process.HasExited) {
+            throw "Background WASAPI playback stopped unexpectedly before $($case.Desc) (exit=$($bgPlay1.Process.ExitCode))."
+        }
+        Invoke-NativeLogged -FilePath $case.Exe -Arguments $case.Args -Description $case.Desc | Out-Null
+        if ($bgPlay1.Process.HasExited) {
+            throw "Background WASAPI playback exited/interrupted during $($case.Desc) (exit=$($bgPlay1.Process.ExitCode))."
+        }
+        Write-Log -Message "[PASS] $($case.Desc) passed while WASAPI stayed alive" -Level 'PASS' -Color Green
+    }
+    Complete-BackgroundWasapiPlay -HandleObj $bgPlay1 -TimeoutMs 60000 -Tag 'multiclient'
+    $bgPlay1 = $null
+
+    # 4. Crash Recovery Test (Review Focus #1: TerminateProcess on ASIO host mid-stream)
+    $bgPlay2 = Start-BackgroundWasapiPlay -WasapiExe $staged.Wasapi64 -Seconds 30 -Tag 'crashrec' -WorkDir $StageDir
+    $crashOutLog = Join-Path $StageDir 'asio_crash.out.log'
+    $crashErrLog = Join-Path $StageDir 'asio_crash.err.log'
+    foreach ($f in @($crashOutLog, $crashErrLog)) {
+        if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    }
+
+    Write-Log -Message "==> Launch asio_host_test64.exe --live --rate 48000 --hold 10000 --no-panel (will TerminateProcess)" -Level 'STEP' -Color Cyan
+    $crashProc = Start-Process `
+        -FilePath $staged.Asio64 `
+        -ArgumentList @('--live', '--rate', '48000', '--hold', '10000', '--no-panel') `
+        -WorkingDirectory $StageDir `
+        -RedirectStandardOutput $crashOutLog `
+        -RedirectStandardError $crashErrLog `
+        -NoNewWindow `
+        -PassThru
+    $null = $crashProc.Handle
+
+    Start-Sleep -Seconds 2
+    if ($crashProc.HasExited) {
+        throw "Crash-test target asio_host_test64 exited prematurely before kill (exit=$($crashProc.ExitCode))."
+    }
+    if ($bgPlay2.Process.HasExited) {
+        throw "Background WASAPI playback stopped before ASIO TerminateProcess kill."
+    }
+
+    Write-Log -Message "Force-killing asio_host_test64 PID=$($crashProc.Id) via Stop-Process -Force..." -Level 'INFO' -Color Yellow
+    Stop-Process -Id $crashProc.Id -Force
+    $null = $crashProc.WaitForExit(5000)
+
+    Start-Sleep -Seconds 1
+    if ($bgPlay2.Process.HasExited) {
+        throw "Background WASAPI playback died after ASIO TerminateProcess (exit=$($bgPlay2.Process.ExitCode))."
+    }
+    Write-Log -Message "[PASS] WASAPI playback survived ASIO host TerminateProcess cleanly" -Level 'PASS' -Color Green
+
+    Invoke-NativeLogged -FilePath $staged.Asio64 -Arguments @('--live', '--rate', '48000', '--no-panel') -Description 'Immediate ASIO reconnect after TerminateProcess' | Out-Null
+    Write-Log -Message "[PASS] Immediate ASIO reconnect succeeded after crash cleanup" -Level 'PASS' -Color Green
+
+    Complete-BackgroundWasapiPlay -HandleObj $bgPlay2 -TimeoutMs 45000 -Tag 'crashrec'
+    $bgPlay2 = $null
+
+    # 5. Interactive USB Surprise Removal & Sleep/Resume Verification
+    if ($NonInteractive) {
+        Write-Log -Message "[SKIP] Interactive USB hot-unplug and Sleep/Resume tests skipped (-NonInteractive)." -Level 'SKIP' -Color Yellow
+    } else {
+        Write-Log -Message "==> Interactive Test A: USB Surprise Removal & Reconnect (Review Focus #2)" -Level 'STEP' -Color Cyan
+        $bgPlay3 = Start-BackgroundWasapiPlay -WasapiExe $staged.Wasapi64 -Seconds 45 -Tag 'unplug' -WorkDir $StageDir
+        Read-Host "ACTION REQUIRED: Disconnect DS-ORCA MK3 USB device (VMware Removable Devices -> Disconnect) while audio plays, then press ENTER"
+        Stop-BackgroundProcessSafe -HandleObj $bgPlay3
+        $bgPlay3 = $null
+
+        Start-Sleep -Seconds 2
+        $afterUnplug = Get-DsOrcaPnpState
+        if ($null -ne $afterUnplug.Mi00) {
+            Write-Log -Message "[WARN] MI_00 PnP entity still present after disconnect prompt ($($afterUnplug.Mi00.Status))." -Level 'WARN' -Color Yellow
+        } else {
+            Write-Log -Message "[PASS] USB surprise disconnect processed cleanly with zero BSOD" -Level 'PASS' -Color Green
+        }
+
+        Read-Host "ACTION REQUIRED: Reconnect DS-ORCA MK3 USB device, wait 3 seconds for Windows detection, then press ENTER"
+        Wait-DsOrcaPnpReady -TimeoutSeconds 15
+        Wait-WasapiEndpointsActive -WasapiExe $staged.Wasapi64 -TimeoutSeconds 15
+        Invoke-NativeLogged -FilePath $staged.Wasapi64 -Arguments @('--verify-capture-live', '--seconds', '2') -Description 'Post-reconnect live capture verification' | Out-Null
+        Invoke-NativeLogged -FilePath $staged.Asio64 -Arguments @('--live', '--rate', '48000', '--no-panel') -Description 'Post-reconnect ASIO live check' | Out-Null
+        Write-Log -Message "[PASS] Post-reconnect audio & ASIO recovery verified" -Level 'PASS' -Color Green
+
+        Write-Log -Message "==> Interactive Test B: Sleep / Resume Persistence" -Level 'STEP' -Color Cyan
+        Read-Host "ACTION REQUIRED: Put the VM/system to Sleep (or VMware Suspend -> Resume), wake it back up, then press ENTER"
+        Wait-DsOrcaPnpReady -TimeoutSeconds 15
+        Wait-WasapiEndpointsActive -WasapiExe $staged.Wasapi64 -TimeoutSeconds 15
+        Invoke-NativeLogged -FilePath $staged.Wasapi64 -Arguments @('--verify-capture-live', '--seconds', '2') -Description 'Post-resume live capture verification' | Out-Null
+        Invoke-NativeLogged -FilePath $staged.Asio64 -Arguments @('--live', '--rate', '48000', '--no-panel') -Description 'Post-resume ASIO live check' | Out-Null
+        Write-Log -Message "[PASS] Post-sleep/resume audio & ASIO recovery verified" -Level 'PASS' -Color Green
+    }
+
+    # 6. Driver Verifier & System Event Log Audit
+    Invoke-EventLogAndVerifierAudit -SinceTime $runStartTime
+
+    # 7. Optional Uninstall
+    if ($KeepInstalled) {
+        Write-Log -Message "[SKIP] Leaving driver installed (-KeepInstalled specified)." -Level 'SKIP' -Color Yellow
+    } else {
+        Invoke-BatchLogged -BatchPath $staged.UninstBat -WorkingDirectory $staged.DistDir -Description 'Run offline uninstall.bat' | Out-Null
+        Write-Log -Message "[PASS] Offline uninstall.bat completed cleanly" -Level 'PASS' -Color Green
+    }
+
+    Write-Log -Message "=== ALL VM VERIFICATION CHECKS PASSED ===" -Level 'PASS' -Color Green
+    exit 0
+}
+catch {
+    Write-Log -Message ("VM VERIFICATION FAILED: " + $_.Exception.Message) -Level 'ERROR' -Color Red
+    exit 1
+}
+finally {
+    Stop-BackgroundProcessSafe -HandleObj $bgPlay1
+    Stop-BackgroundProcessSafe -HandleObj $bgPlay2
+    Stop-BackgroundProcessSafe -HandleObj $bgPlay3
+}
