@@ -9,12 +9,45 @@ if errorlevel 1 (
     exit /b 1
 )
 
+set "PKG_DIR=%~dp0"
+if "%PKG_DIR:~-1%"=="\" set "PKG_DIR=%PKG_DIR:~0,-1%"
+
 set "SYS64=%SystemRoot%\System32"
 if defined PROCESSOR_ARCHITEW6432 set "SYS64=%SystemRoot%\Sysnative"
 set "SYS32=%SystemRoot%\SysWOW64"
+set "PF64=%ProgramFiles%"
+if defined ProgramW6432 set "PF64=%ProgramW6432%"
 
 set "PNPUTIL_EXE=pnputil.exe"
 if exist "%SYS64%\pnputil.exe" set "PNPUTIL_EXE=%SYS64%\pnputil.exe"
+set "REG_EXE=reg.exe"
+if exist "%SYS64%\reg.exe" set "REG_EXE=%SYS64%\reg.exe"
+
+set "PANEL_DIR=%PF64%\DS-ORCA MK3"
+set "PANEL_EXE=%PANEL_DIR%\ds_orca_panel.exe"
+
+rem 1. Stop ds_orca_panel.exe BEFORE driver removal so no \ctrl handle stays open
+echo Stopping DS-ORCA MK3 Control Panel if running...
+if exist "%PANEL_EXE%" (
+    "%PANEL_EXE%" --exit >nul 2>&1
+) else if exist "%PKG_DIR%\ds_orca_panel.exe" (
+    "%PKG_DIR%\ds_orca_panel.exe" --exit >nul 2>&1
+)
+taskkill /f /im ds_orca_panel.exe >nul 2>&1
+ver >nul
+
+rem 2. Remove autostart Run entry, PanelPath registry key, and installed panel directory
+"%REG_EXE%" delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Run" /v "DS-ORCA MK3 Control Panel" /f /reg:64 >nul 2>&1
+"%REG_EXE%" delete "HKLM\Software\DS-ORCA-MK3" /f /reg:64 >nul 2>&1
+if exist "%PANEL_DIR%" (
+    echo Removing "%PANEL_DIR%"...
+    rmdir /s /q "%PANEL_DIR%"
+    if exist "%PANEL_DIR%" (
+        echo [WARN] Could not remove "%PANEL_DIR%" ^(file may be in use^).
+    )
+) else (
+    echo [INFO] "%PANEL_DIR%" not present.
+)
 
 if exist "%SYS64%\ds_orca_asio64.dll" (
     echo Unregistering 64-bit ASIO DLL...

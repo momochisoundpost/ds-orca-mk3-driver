@@ -5,14 +5,15 @@
 .DESCRIPTION
     End-to-end airgap-friendly distribution pipeline:
       1. Builds ds_orca_uac2.sys (x64 WDM), ds_orca_asio64.dll, ds_orca_asio32.dll,
-         test_core64/32.exe, and asio_host_test64/32.exe.
-      2. Runs test_core64/32 and asio_host_test64/32 --unit.
+         ds_orca_panel.exe, test_core64/32.exe, asio_host_test64/32.exe, and wasapi_player64.exe.
+      2. Runs test_core64/32, asio_host_test64/32 --unit, wasapi_player64 --self-test,
+         and ds_orca_panel --self-test.
       3. Audits ds_orca_uac2.sys via tools\check_win81_imports.py.
       4. Generates/reuses build\cert\ds_orca_test_root.{pfx,cer} without installing
          into LocalMachine\Root or modifying host testsigning state.
       5. Stages dist\ds-orca-mk3-driver\, signs PE binaries (SHA-256, offline),
          runs InfVerif & Inf2Cat (/os:6_3_X64,10_X64), signs .cat (SHA-256, offline),
-         and verifies all signatures and deliverables.
+         and verifies all signatures and 9 deliverables.
 #>
 
 [CmdletBinding()]
@@ -209,9 +210,10 @@ try {
     if (-not (Test-Path $SignTool)) { throw "signtool.exe not found at $SignTool" }
     if (-not (Test-Path $Inf2Cat)) { throw "Inf2Cat.exe not found at $Inf2Cat" }
 
-    # 1. Build kernel driver, ASIO DLLs + test hosts, and VM verification tools
+    # 1. Build kernel driver, ASIO DLLs + test hosts, tray control panel, and VM verification tools
     Invoke-CheckedCmd -CommandLine "`"$RepoRoot\driver\build_driver.cmd`"" -Description 'Build ds_orca_uac2.sys (x64 WDM)'
     Invoke-CheckedCmd -CommandLine "`"$RepoRoot\asio\build_asio.cmd`"" -Description 'Build dual-arch ASIO DLLs and asio_host_test'
+    Invoke-CheckedCmd -CommandLine "`"$RepoRoot\panel\build_panel.cmd`"" -Description 'Build ds_orca_panel.exe (Win 8.1 x64)'
     Invoke-CheckedCmd -CommandLine "`"$RepoRoot\tests\build_vm_tools.cmd`"" -Description 'Build wasapi_player64.exe (Win 8.1 x64)'
 
     # 2. Build and run C11 core unit tests (x64 and x86)
@@ -225,14 +227,16 @@ try {
         Invoke-CheckedExe -ExePath $coreExe -Arguments @() -Description "Run test_core$suffix.exe"
     }
 
-    # 3. Run ASIO unit compliance tests (x64 and x86) and WASAPI player self-test
+    # 3. Run ASIO unit compliance tests (x64 and x86), WASAPI player self-test, and control panel self-test
     $asioDll64 = Join-Path $RepoRoot 'build\x64\Release\ds_orca_asio64.dll'
     $asioDll32 = Join-Path $RepoRoot 'build\Win32\Release\ds_orca_asio32.dll'
     $sysPath = Join-Path $RepoRoot 'build\x64\Release\ds_orca_uac2.sys'
+    $panelExe = Join-Path $RepoRoot 'build\x64\Release\ds_orca_panel.exe'
 
     Invoke-CheckedExe -ExePath (Join-Path $RepoRoot 'build\asio_host_test64.exe') -Arguments @('--unit', '--dll', $asioDll64) -Description 'Run asio_host_test64 --unit'
     Invoke-CheckedExe -ExePath (Join-Path $RepoRoot 'build\asio_host_test32.exe') -Arguments @('--unit', '--dll', $asioDll32) -Description 'Run asio_host_test32 --unit'
     Invoke-CheckedExe -ExePath (Join-Path $RepoRoot 'build\wasapi_player64.exe') -Arguments @('--self-test') -Description 'Run wasapi_player64 --self-test'
+    Invoke-CheckedExe -ExePath $panelExe -Arguments @('--self-test') -Description 'Run ds_orca_panel --self-test'
 
     # 4. Static Windows 8.1 PE import & subsystem audit
     $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
@@ -254,6 +258,7 @@ try {
         @((Join-Path $RepoRoot 'pkg\ds_orca_uac2.inf'), (Join-Path $distDir 'ds_orca_uac2.inf')),
         @($asioDll64,                                  (Join-Path $distDir 'ds_orca_asio64.dll')),
         @($asioDll32,                                  (Join-Path $distDir 'ds_orca_asio32.dll')),
+        @($panelExe,                                   (Join-Path $distDir 'ds_orca_panel.exe')),
         @($certFiles.CerPath,                          (Join-Path $distDir 'ds_orca_test_root.cer')),
         @((Join-Path $RepoRoot 'pkg\install.bat'),     (Join-Path $distDir 'install.bat')),
         @((Join-Path $RepoRoot 'pkg\uninstall.bat'),   (Join-Path $distDir 'uninstall.bat'))
@@ -267,9 +272,10 @@ try {
     $distCat = Join-Path $distDir 'ds_orca_uac2.cat'
     $distAsio64 = Join-Path $distDir 'ds_orca_asio64.dll'
     $distAsio32 = Join-Path $distDir 'ds_orca_asio32.dll'
+    $distPanel = Join-Path $distDir 'ds_orca_panel.exe'
 
     # 7. Sign binaries BEFORE Inf2Cat so catalog hashes match signed PEs (offline, no /tr)
-    foreach ($bin in @($distSys, $distAsio64, $distAsio32)) {
+    foreach ($bin in @($distSys, $distAsio64, $distAsio32, $distPanel)) {
         Invoke-CheckedExe -ExePath $SignTool -Arguments @('sign', '/fd', 'SHA256', '/f', $certFiles.PfxPath, '/p', $TestPfxPassword, $bin) -Description "SHA-256 test-sign $(Split-Path -Leaf $bin)"
     }
 
@@ -292,19 +298,20 @@ try {
     # 11. Verify signatures against ds_orca_test_root.cer without polluting LocalMachine stores
     Write-Host "==> Verifying SHA-256 Authenticode signatures against ds_orca_test_root.cer" -ForegroundColor Cyan
     $rootCertObj = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($certFiles.CerPath)
-    foreach ($signedArtifact in @($distSys, $distCat, $distAsio64, $distAsio32)) {
+    foreach ($signedArtifact in @($distSys, $distCat, $distAsio64, $distAsio32, $distPanel)) {
         Verify-OfflineSignature -FilePath $signedArtifact -SignToolPath $SignTool -ExpectedRoot $rootCertObj
     }
     Verify-OfflineSignature -FilePath $distInf -SignToolPath $SignTool -ExpectedRoot $rootCertObj -CatalogPath $distCat
     Verify-OfflineSignature -FilePath $distSys -SignToolPath $SignTool -ExpectedRoot $rootCertObj -CatalogPath $distCat
 
-    # 12. Verify exact 8 deliverables in dist\ds-orca-mk3-driver
+    # 12. Verify exact 9 deliverables in dist\ds-orca-mk3-driver
     $expectedFiles = @(
         'ds_orca_uac2.sys',
         'ds_orca_uac2.inf',
         'ds_orca_uac2.cat',
         'ds_orca_asio64.dll',
         'ds_orca_asio32.dll',
+        'ds_orca_panel.exe',
         'ds_orca_test_root.cer',
         'install.bat',
         'uninstall.bat'
@@ -330,5 +337,10 @@ try {
     }
 }
 finally {
+    Get-ChildItem -Path 'Cert:\CurrentUser\My' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Subject -like '*DS-ORCA*' } |
+        ForEach-Object {
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($_.Thumbprint)" -DeleteKey -Force -ErrorAction SilentlyContinue
+        }
     Pop-Location
 }

@@ -22,8 +22,8 @@ This project replaces the generic class driver on Windows with a dedicated nativ
 - **Windows 8.1, 10 & 11 (64-bit) support:** Pure **WDM + PortCls WaveRT** kernel driver (`ds_orca_uac2.sys`) compiled against the Windows 8.1 ABI (`NTDDI_WINBLUE`) with **zero KMDF runtime dependency**.
 - **Native ASIO 2.3 (x64 & x86):** Dual-architecture COM DLLs (`ds_orca_asio64.dll` and `ds_orca_asio32.dll`) tuned for **Pro Tools 12.5 (64-bit)** and 32-bit audio hosts, exposing 2-in/2-out `ASIOSTInt32LSB` (24-bit MSB-aligned) channels and power-of-two buffers (`64`–`2048` samples).
 - **True multi-client audio at any sample rate:** A single unified kernel streaming engine owns the USB pipes and mixes Windows WDM/WASAPI Shared Mode audio into the active ASIO output—including an integer fixed-point kernel resampler when Windows and your DAW run at different sample rates.
-- **Minimal ASIO Control Panel:** Built directly into `IASIO::controlPanel()` (status, sample rate, buffer size selector, reported latency, xrun counter) with no background system-tray app or Windows service.
-- **Airgap-friendly offline deployment:** Self-contained test-signed installer bundle (`install.bat` / `uninstall.bat` + local test root `.cer`) requiring zero internet access on studio machines.
+- **Native Win32 System-Tray Control Panel (`ds_orca_panel.exe`):** 5-tab notification-area control panel (`Status`, `Buffer Settings`, `Volume`, `Info`, `About`) modeled after Thesycon TUSBAudio with Focusrite-style active DAW telemetry (`\ctrl` non-exclusive kernel interface), quick-switch tray menu, real kernel **Safe Mode** USB buffering headroom, Windows Core Audio volume sync (`Speakers` & `Line`), and seamless `IASIO::controlPanel()` handoff (with embedded modal fallback if standalone).
+- **Airgap-friendly offline deployment:** Self-contained 9-file SHA-256 test-signed installer bundle (`install.bat` / `uninstall.bat` + local test root `.cer`) requiring zero internet access on studio machines.
 
 ---
 
@@ -52,13 +52,15 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
     IASIO COM DLL                                    WASAPI / WDM Audio
  (ds_orca_asio64/32.dll)                         (Windows Audio Engine)
           │                                                 │
-   Shared MDL + KEVENT                             PortCls Cyclic WaveRT
-   (GUID_DEVINTERFACE_                           (Speakers / Line Endpoints
-      DSORCA_ASIO)                                     + Topology Miniport)
-          └──────────────────────┬──────────────────────────┘
-                                 ▼
-              ds_orca_uac2.sys Unified Kernel Mixer & SRC
-             (Saturating Mix + Fixed-Point Resampler + FIFO)
+   Shared MDL + KEVENT    Tray Control Panel         PortCls Cyclic WaveRT
+   (GUID_DEVINTERFACE_    (ds_orca_panel.exe)    (Speakers / Line Endpoints
+      DSORCA_ASIO)                │                    + Topology Miniport)
+          │              Non-Exclusive \ctrl                │
+          │               (Telemetry/SafeMode)              │
+          └───────────────────────┬─────────────────────────┘
+                                  ▼
+               ds_orca_uac2.sys Unified Kernel Mixer & SRC
+              (Saturating Mix + Fixed-Point Resampler + FIFO)
                                  │
               High-Speed USB 2.0 Isochronous URB Ring
                EP 0x03 (Sync OUT)  │  EP 0x81 (Async IN)
@@ -68,15 +70,17 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
 
 ---
 
-## Planned Repository Layout
+## Repository Layout
 
 ```text
 odm/
+├── LICENSE        # MIT License
 ├── docs/          # Design spec, implementation plan, hardware recon & test reports
-├── shared/        # WOW64-safe kernel/user IOCTL & shared-memory ABI (dsorca_ioctl.h)
+├── shared/        # WOW64-safe kernel/user IOCTL, shared-memory ABI & panel IPC headers
 ├── core/          # Pure C11 integer-only UAC2 parser, cadence, 24-bit PCM & SRC mixer
 ├── driver/        # Pure WDM + PortCls WaveRT kernel driver (ds_orca_uac2.sys)
-├── asio/          # Dual-arch (x64/x86) ASIO 2.3 COM DLLs & minimal Win32 control panel
+├── asio/          # Dual-arch (x64/x86) ASIO 2.3 COM DLLs & modal fallback control panel
+├── panel/         # Native Win32 5-tab system-tray control panel (ds_orca_panel.exe)
 ├── pkg/           # INF, offline Windows 8.1+ install/uninstall scripts
 ├── scripts/       # Build, static Win8.1 PE import audit & test-signing bundle scripts
 ├── tools/         # Live UAC2 descriptor/WASAPI recon probe & PE import validator
@@ -94,7 +98,13 @@ odm/
 bcdedit /set testsigning on
 ```
 
-Once built, the offline distribution bundle (`dist/ds-orca-mk3-driver/`) is self-contained for airgapped systems (`install.bat` installs the local test root certificate into `Root` + `TrustedPublisher`, stages the driver via `pnputil`, and registers both `ds_orca_asio64.dll` and `ds_orca_asio32.dll`).
+Once built, the offline distribution bundle (`dist/ds-orca-mk3-driver/`) is self-contained for airgapped systems (`install.bat` installs the local test root certificate into `Root` + `TrustedPublisher`, stages the driver via `pnputil`, registers `ds_orca_asio64.dll` and `ds_orca_asio32.dll`, installs `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility unless `--no-launch` is passed; `uninstall.bat` cleanly stops `ds_orca_panel.exe` before removing the autostart entry, ASIO DLLs, and Driver Store package).
+
+---
+
+## License
+
+Released under the **MIT License**. See [LICENSE](LICENSE) for full terms.
 
 ---
 

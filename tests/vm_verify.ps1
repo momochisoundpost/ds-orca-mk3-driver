@@ -2,18 +2,20 @@
 .SYNOPSIS
     Automated & interactive verification harness for DS-ORCA MK3 on Windows 8.1 x64 VM.
 
-.DESCRIPTION
+    .DESCRIPTION
     PowerShell 4.0-compatible verification script designed for Windows 8.1 x64 (Build 9600)
     under Test Signing and Driver Verifier (ds_orca_uac2.sys):
-      1. Stages dist\ds-orca-mk3-driver and test binaries to C:\Temp\ds_orca_verify (avoiding UNC issues).
-      2. Optionally configures Driver Verifier (-SetupVerifier) and reports whether reboot is required.
-      3. Runs install.bat offline; verifies MI_00 -> ds_orca_uac2 and MI_03 -> HidUsb via Win32_PnPEntity.
-      4. Verifies WASAPI endpoints Speakers & Line (DS-ORCA MK3) and live capture packets (EP 0x81).
-      5. Runs continuous WASAPI Shared playback concurrently with ASIO 64-bit (44.1/48/96 kHz) & 32-bit WOW64.
-      6. Runs TerminateProcess crash-recovery test during concurrent WASAPI + ASIO streaming.
-      7. Unless -NonInteractive, prompts for USB surprise unplug/replug and Sleep/Resume recovery tests.
-      8. Audits verifier /query and System Event Log for bugchecks or ds_orca_uac2 errors.
-      9. Unless -KeepInstalled, runs uninstall.bat cleanly.
+      1. Stages dist\ds-orca-mk3-driver (including ds_orca_panel.exe) and test binaries to C:\Temp\ds_orca_verify.
+      2. Runs ds_orca_panel.exe --self-test inside the VM.
+      3. Optionally configures Driver Verifier (-SetupVerifier) and reports whether reboot is required.
+      4. Runs install.bat --no-launch, verifies panel installation/registry, and launches ds_orca_panel.exe --minimized.
+      5. Verifies MI_00 -> ds_orca_uac2 and MI_03 -> HidUsb via Win32_PnPEntity.
+      6. Verifies WASAPI endpoints Speakers & Line (DS-ORCA MK3) and live capture packets (EP 0x81).
+      7. Runs continuous WASAPI Shared playback concurrently with ASIO 64-bit (44.1/48/96 kHz) & 32-bit WOW64.
+      8. Runs TerminateProcess crash-recovery test during concurrent WASAPI + ASIO streaming.
+      9. Unless -NonInteractive, prompts for USB surprise unplug/replug and Sleep/Resume recovery tests.
+      10. Audits verifier /query and System Event Log for bugchecks or ds_orca_uac2 errors.
+      11. Unless -KeepInstalled, runs uninstall.bat and verifies panel process, directory, and registry cleanup.
 #>
 
 [CmdletBinding()]
@@ -142,11 +144,13 @@ function Invoke-BatchLogged {
     param(
         [Parameter(Mandatory = $true)][string]$BatchPath,
         [Parameter(Mandatory = $true)][string]$WorkingDirectory,
-        [Parameter(Mandatory = $true)][string]$Description
+        [Parameter(Mandatory = $true)][string]$Description,
+        [Parameter(Mandatory = $false)][string]$Arguments = ''
     )
+    $cmdArg = if ([string]::IsNullOrEmpty($Arguments)) { "`"$BatchPath`"" } else { "`"$BatchPath`" $Arguments" }
     return Invoke-NativeLogged `
         -FilePath 'cmd.exe' `
-        -Arguments @('/d', '/c', "`"$BatchPath`"") `
+        -Arguments @('/d', '/c', $cmdArg) `
         -WorkingDirectory $WorkingDirectory `
         -Description $Description
 }
@@ -197,6 +201,7 @@ function Stage-VerificationFiles {
         (Join-Path $dstDist 'ds_orca_uac2.cat'),
         (Join-Path $dstDist 'ds_orca_asio64.dll'),
         (Join-Path $dstDist 'ds_orca_asio32.dll'),
+        (Join-Path $dstDist 'ds_orca_panel.exe'),
         (Join-Path $dstDist 'ds_orca_test_root.cer'),
         $dstAsio64,
         $dstAsio32,
@@ -213,10 +218,88 @@ function Stage-VerificationFiles {
         DistDir    = $dstDist
         InstallBat = (Join-Path $dstDist 'install.bat')
         UninstBat  = (Join-Path $dstDist 'uninstall.bat')
+        PanelExe   = (Join-Path $dstDist 'ds_orca_panel.exe')
         Asio64     = $dstAsio64
         Asio32     = $dstAsio32
         Wasapi64   = $dstWasapi
     }
+}
+
+function Test-PanelInstalled {
+    $progFiles64 = if (-not [string]::IsNullOrEmpty($env:ProgramW6432)) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    $expectedPanelExe = Join-Path $progFiles64 'DS-ORCA MK3\ds_orca_panel.exe'
+    if (-not (Test-Path -LiteralPath $expectedPanelExe)) {
+        throw "Control panel executable not installed at $expectedPanelExe"
+    }
+
+    $hklm64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $appKey = $hklm64.OpenSubKey('Software\DS-ORCA-MK3', $false)
+        if ($null -eq $appKey) {
+            throw "Missing HKLM\Software\DS-ORCA-MK3 registry key."
+        }
+        $panelPathVal = $appKey.GetValue('PanelPath')
+        $appKey.Close()
+        if ($panelPathVal -ine $expectedPanelExe) {
+            throw "HKLM\Software\DS-ORCA-MK3\PanelPath mismatch: got '$panelPathVal', expected '$expectedPanelExe'."
+        }
+
+        $runKey = $hklm64.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $false)
+        if ($null -eq $runKey) {
+            throw "Missing HKLM\Software\Microsoft\Windows\CurrentVersion\Run registry key."
+        }
+        $runVal = $runKey.GetValue('DS-ORCA MK3 Control Panel')
+        $runKey.Close()
+        $expectedRun = "`"$expectedPanelExe`" --minimized"
+        if ($runVal -ine $expectedRun) {
+            throw "Run autostart value mismatch: got '$runVal', expected '$expectedRun'."
+        }
+    }
+    finally {
+        $hklm64.Close()
+    }
+
+    Write-Log -Message "[PASS] Panel installed at '$expectedPanelExe' with PanelPath and Run autostart registered" -Level 'PASS' -Color Green
+    return $expectedPanelExe
+}
+
+function Test-PanelUninstalled {
+    $progFiles64 = if (-not [string]::IsNullOrEmpty($env:ProgramW6432)) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    $panelDir = Join-Path $progFiles64 'DS-ORCA MK3'
+    if (Test-Path -LiteralPath $panelDir) {
+        throw "Control panel directory still exists after uninstall: $panelDir"
+    }
+    $running = @(Get-Process -Name 'ds_orca_panel' -ErrorAction SilentlyContinue)
+    if ($running.Count -gt 0) {
+        $pids = ($running | ForEach-Object { $_.Id }) -join ', '
+        throw "ds_orca_panel.exe process still running after uninstall (PIDs: $pids)."
+    }
+
+    $hklm64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::LocalMachine,
+        [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        $appKey = $hklm64.OpenSubKey('Software\DS-ORCA-MK3', $false)
+        if ($null -ne $appKey) {
+            $appKey.Close()
+            throw "HKLM\Software\DS-ORCA-MK3 registry key still exists after uninstall."
+        }
+        $runKey = $hklm64.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $false)
+        if ($null -ne $runKey) {
+            $runVal = $runKey.GetValue('DS-ORCA MK3 Control Panel')
+            $runKey.Close()
+            if ($null -ne $runVal) {
+                throw "Run autostart value 'DS-ORCA MK3 Control Panel' still exists after uninstall."
+            }
+        }
+    }
+    finally {
+        $hklm64.Close()
+    }
+
+    Write-Log -Message "[PASS] Control panel stopped, directory '$panelDir' deleted, and registry entries removed" -Level 'PASS' -Color Green
 }
 
 function Get-DsOrcaPnpState {
@@ -517,6 +600,7 @@ function Invoke-EventLogAndVerifierAudit {
 $bgPlay1 = $null
 $bgPlay2 = $null
 $bgPlay3 = $null
+$panelProc = $null
 $runStartTime = Get-Date
 
 try {
@@ -544,11 +628,21 @@ try {
 
     $staged = Stage-VerificationFiles -SrcRoot $SourceRoot -DstStageDir $StageDir
 
+    Invoke-NativeLogged -FilePath $staged.PanelExe -Arguments @('--self-test') -Description 'Run ds_orca_panel.exe --self-test' | Out-Null
+    Write-Log -Message "[PASS] ds_orca_panel.exe --self-test passed" -Level 'PASS' -Color Green
+
     # 0. Pre-uninstall any previously published DS-ORCA / Dolphin Sound OEM package so fresh DriverVer 1.0.0.0 .sys is always installed
     Clear-PreExistingDriverPackages
 
     # 1. Offline Install & PnP Check
-    Invoke-BatchLogged -BatchPath $staged.InstallBat -WorkingDirectory $staged.DistDir -Description 'Run offline install.bat' | Out-Null
+    Invoke-BatchLogged -BatchPath $staged.InstallBat -WorkingDirectory $staged.DistDir -Arguments '--no-launch' -Description 'Run offline install.bat --no-launch' | Out-Null
+    $installedPanelExe = Test-PanelInstalled
+    $panelProc = Start-Process -FilePath $installedPanelExe -ArgumentList @('--minimized') -PassThru
+    Start-Sleep -Milliseconds 500
+    if ($panelProc.HasExited) {
+        throw "ds_orca_panel.exe --minimized exited prematurely with code $($panelProc.ExitCode)."
+    }
+    Write-Log -Message "[PASS] ds_orca_panel.exe --minimized running (PID=$($panelProc.Id)) during live audio verification" -Level 'PASS' -Color Green
     Wait-DsOrcaPnpReady -TimeoutSeconds 15
 
     # 2. WASAPI Endpoints & Live Capture Packet Check (EP 0x81)
@@ -662,6 +756,8 @@ try {
         Write-Log -Message "[SKIP] Leaving driver installed (-KeepInstalled specified)." -Level 'SKIP' -Color Yellow
     } else {
         Invoke-BatchLogged -BatchPath $staged.UninstBat -WorkingDirectory $staged.DistDir -Description 'Run offline uninstall.bat' | Out-Null
+        Test-PanelUninstalled
+        $panelProc = $null
         Write-Log -Message "[PASS] Offline uninstall.bat completed cleanly" -Level 'PASS' -Color Green
     }
 
@@ -676,4 +772,7 @@ finally {
     Stop-BackgroundProcessSafe -HandleObj $bgPlay1
     Stop-BackgroundProcessSafe -HandleObj $bgPlay2
     Stop-BackgroundProcessSafe -HandleObj $bgPlay3
+    if ($null -ne $panelProc -and -not $KeepInstalled) {
+        Stop-BackgroundProcessSafe -HandleObj @{ Process = $panelProc }
+    }
 }

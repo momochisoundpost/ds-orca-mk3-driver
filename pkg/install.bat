@@ -16,11 +16,28 @@ if "%PKG_DIR:~-1%"=="\" set "PKG_DIR=%PKG_DIR:~0,-1%"
 set "SYS64=%SystemRoot%\System32"
 if defined PROCESSOR_ARCHITEW6432 set "SYS64=%SystemRoot%\Sysnative"
 set "SYS32=%SystemRoot%\SysWOW64"
+set "PF64=%ProgramFiles%"
+if defined ProgramW6432 set "PF64=%ProgramW6432%"
 
 set "PNPUTIL_EXE=pnputil.exe"
 if exist "%SYS64%\pnputil.exe" set "PNPUTIL_EXE=%SYS64%\pnputil.exe"
 set "BCDEDIT_EXE=bcdedit.exe"
 if exist "%SYS64%\bcdedit.exe" set "BCDEDIT_EXE=%SYS64%\bcdedit.exe"
+set "REG_EXE=reg.exe"
+if exist "%SYS64%\reg.exe" set "REG_EXE=%SYS64%\reg.exe"
+
+set "PANEL_DIR=%PF64%\DS-ORCA MK3"
+set "PANEL_EXE=%PANEL_DIR%\ds_orca_panel.exe"
+
+set "NO_LAUNCH=0"
+:parse_args
+if "%~1"=="" goto :args_done
+if /i "%~1"=="--no-launch" set "NO_LAUNCH=1"
+if /i "%~1"=="/no-launch" set "NO_LAUNCH=1"
+if /i "%~1"=="/silent" set "NO_LAUNCH=1"
+shift
+goto :parse_args
+:args_done
 
 rem Verify required package files exist
 for %%F in (
@@ -30,12 +47,23 @@ for %%F in (
     "ds_orca_test_root.cer"
     "ds_orca_asio64.dll"
     "ds_orca_asio32.dll"
+    "ds_orca_panel.exe"
 ) do (
     if not exist "%PKG_DIR%\%%~F" (
         echo [ERROR] Missing required package file: %PKG_DIR%\%%~F 1>&2
         exit /b 1
     )
 )
+
+rem Stop any running ds_orca_panel.exe before updating driver or files
+echo Stopping any running DS-ORCA MK3 Control Panel instance...
+if exist "%PANEL_EXE%" (
+    "%PANEL_EXE%" --exit >nul 2>&1
+) else (
+    "%PKG_DIR%\ds_orca_panel.exe" --exit >nul 2>&1
+)
+taskkill /f /im ds_orca_panel.exe >nul 2>&1
+ver >nul
 
 rem 2. Query bcdedit for testsigning status (warn clearly if not Yes)
 set "TS_ENABLED=0"
@@ -136,6 +164,40 @@ if exist "%SYS32%" (
     )
 ) else (
     echo [WARN] %SYS32% does not exist; skipping 32-bit ASIO DLL installation.
+)
+
+rem 6. Install DS-ORCA MK3 System-Tray Control Panel and register autostart
+echo Installing DS-ORCA MK3 Control Panel to "%PANEL_EXE%"...
+if not exist "%PANEL_DIR%" (
+    mkdir "%PANEL_DIR%"
+    if errorlevel 1 (
+        echo [ERROR] Failed to create directory "%PANEL_DIR%". 1>&2
+        exit /b 1
+    )
+)
+copy /y "%PKG_DIR%\ds_orca_panel.exe" "%PANEL_EXE%" >nul
+if errorlevel 1 (
+    echo [ERROR] Failed to copy ds_orca_panel.exe to "%PANEL_DIR%". 1>&2
+    exit /b 1
+)
+
+"%REG_EXE%" add "HKLM\Software\DS-ORCA-MK3" /v PanelPath /t REG_SZ /d "%PANEL_EXE%" /f /reg:64 >nul
+if errorlevel 1 (
+    echo [ERROR] Failed to write HKLM\Software\DS-ORCA-MK3\PanelPath. 1>&2
+    exit /b 1
+)
+
+"%REG_EXE%" add "HKLM\Software\Microsoft\Windows\CurrentVersion\Run" /v "DS-ORCA MK3 Control Panel" /t REG_SZ /d "\"%PANEL_EXE%\" --minimized" /f /reg:64 >nul
+if errorlevel 1 (
+    echo [ERROR] Failed to write HKLM\Software\Microsoft\Windows\CurrentVersion\Run autostart value. 1>&2
+    exit /b 1
+)
+
+if "%NO_LAUNCH%"=="0" (
+    echo Launching DS-ORCA MK3 Control Panel ^(minimized to tray^)...
+    start "" "%PANEL_EXE%" --minimized
+) else (
+    echo [INFO] Skipping control panel launch ^(--no-launch specified^).
 )
 
 echo === DS-ORCA MK3 Driver installation completed successfully. ===
