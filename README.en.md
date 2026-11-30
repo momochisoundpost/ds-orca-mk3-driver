@@ -1,0 +1,128 @@
+<p align="center">
+  <a href="README.md">🇮🇩 Bahasa Indonesia</a> | <strong>🇬🇧 English</strong>
+</p>
+
+# DS-ORCA MK3 Native Windows Driver & Control Panel
+
+An open-source, native Windows kernel-mode USB Audio Class 2.0 (UAC2) driver, dual-architecture ASIO 2.3 stack, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) — bringing full-duplex studio audio, **Windows 8.1 (64-bit)** support, and zero-workaround **multi-client audio** to Windows 8.1, 10, and 11.
+
+> **Latest Release:** [**v1.1.0 — Download Offline Bundle (`ds-orca-mk3-driver-v1.1.0-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0)  
+> **Verified Live:** **Pro Tools 12.5** (Windows 8.1 x64) & **Nuendo 14** (Windows 10 x64)
+
+---
+
+## Why This Project Exists
+
+The Dolphin Sound DS-ORCA MK3 is a class-compliant 2-in/2-out USB 2.0 High-Speed audio interface built on C-Media silicon (`VID_0D8C&PID_0270`). It works plug-and-play on macOS Core Audio, but runs into two issues on Windows:
+
+1. **No Windows 8.1 support:** Windows 8.1 predates Microsoft's inbox `usbaudio2.sys` driver (added in Windows 10 v1703), leaving older Windows 8.1 PCs/laptops unable to use the interface.
+2. **No native ASIO / multi-client playback on Windows 10/11:** Microsoft's generic `usbaudio2.sys` provides WDM/WASAPI endpoints without native ASIO. Wrappers like ASIO4ALL exclusively lock the device, silencing browsers, media players, and sample browsers whenever a DAW is open.
+
+This project replaces the generic class driver on Windows with a dedicated native driver stack and lightweight system-tray control panel.
+
+---
+
+## Key Features
+
+- **Windows 8.1, 10 & 11 (64-bit) support:** Pure **WDM + PortCls WaveRT** kernel driver (`ds_orca_uac2.sys`, `DriverVer = 1.1.0.0`) compiled against the Windows 8.1 ABI (`NTDDI_WINBLUE`) with **zero KMDF runtime dependency**.
+- **Native ASIO 2.3 (x64 & x86):** Dual-architecture COM DLLs (`ds_orca_asio64.dll` and `ds_orca_asio32.dll`) verified with **Pro Tools 12.5** (Windows 8.1) and **Nuendo 14** (Windows 10), exposing 2-in/2-out `ASIOSTInt32LSB` (24-bit MSB-aligned) channels and power-of-two buffers (`64`–`2048` samples).
+- **True multi-client audio at any sample rate:** A unified kernel streaming engine owns the USB pipes and mixes Windows WDM/WASAPI Shared Mode audio into the active ASIO output — including an integer fixed-point kernel resampler when Windows and your DAW run at different sample rates.
+- **Native Win32 System-Tray Control Panel (`ds_orca_panel.exe`):**
+  - 5-tab notification-area utility (**Status**, **Buffer Settings**, **Volume**, **Info**, **About**) with zero `.NET` / WebView2 runtime dependencies.
+  - Non-exclusive kernel `\ctrl` telemetry interface displays active DAW process name (e.g., `ASIO: ProTools.exe`) in the tray tooltip, tray menu, and panel without contending with open DAWs.
+  - Real kernel **Safe Mode** (expands USB isochronous ring depth from 6 to 10 URBs / `+4 ms` headroom) and Option B buffer-size sync that keeps Pro Tools' *Playback Engine* dropdown unlocked.
+  - Hardware-backed **Volume** tab synced with Windows Core Audio (`Speakers` Master/L/R/Mute on `FU 0x09`; `Line` Master/Mute on `FU 0x0B`).
+  - Seamless `IASIO::controlPanel()` handoff (DAW *Hardware Setup* focuses/launches the tray panel, with embedded modal fallback if standalone).
+- **Airgap-friendly offline deployment:** Self-contained 9-file SHA-256 test-signed installer bundle (`install.bat` / `uninstall.bat` + local test root `.cer`) requiring zero internet access on studio machines.
+
+---
+
+## Verified Hardware Profile
+
+Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
+
+| Property | Observed Hardware Spec |
+|---|---|
+| **USB IDs** | `VID_0D8C` (C-Media Electronics, Inc.), `PID_0270`, `REV_0104` |
+| **USB Speed & Mode** | USB 2.0 High-Speed (`125 µs` microframes), IAD composite (`usbccgp.sys`) |
+| **Audio Function (`MI_00`)** | UAC 2.0 (`01/00/20`), Interfaces 0–2 |
+| **Playback (`IF 1`, `EP 0x03`)** | 2ch Stereo FL/FR, **Synchronous Isoch OUT** (no feedback endpoint), 16-bit (`Alt 1`, mps `104`) / 24-bit packed (`Alt 2`, mps `156`), up to 192 kHz |
+| **Capture (`IF 2`, `EP 0x81`)** | 2ch Stereo FL/FR, **Asynchronous Isoch IN**, 16-bit (`Alt 1`, mps `104`) / 24-bit packed (`Alt 2`, mps `156`), up to 192 kHz |
+| **Clock Sources** | `CS 0x0D` (Playback, SOF-synced programmable) & `CS 0x0F` (Capture, free-running programmable) |
+| **Hardware Topology** | `IT 0x01`/`0x03`, `OT 0x05`/`0x07`, `MIXER 0x12`, Feature Units `0x09`/`0x0B`/`0x11` (hardware analog direct monitor/loopback) |
+| **HID Function (`MI_03`)** | `EP 0x84` Interrupt IN — left untouched on Windows inbox `HidUsb.sys` |
+
+---
+
+## Architecture Overview
+
+```text
+  Pro Tools 12.5 / Nuendo 14 / DAW        Windows Apps (Browsers, Sample Players)
+          │                                                 │
+    IASIO COM DLL                                    WASAPI / WDM Audio
+ (ds_orca_asio64/32.dll)                         (Windows Audio Engine)
+          │                                                 │
+   Shared MDL + KEVENT    Tray Control Panel         PortCls Cyclic WaveRT
+   (GUID_DEVINTERFACE_    (ds_orca_panel.exe)    (Speakers / Line Endpoints
+      DSORCA_ASIO)                │                    + Topology Miniport)
+          │              Non-Exclusive \ctrl                │
+          │               (Telemetry/SafeMode)              │
+          └───────────────────────┬─────────────────────────┘
+                                  ▼
+               ds_orca_uac2.sys Unified Kernel Mixer & SRC
+              (Saturating Mix + Fixed-Point Resampler + FIFO)
+                                  │
+              High-Speed USB 2.0 Isochronous URB Ring (6 / 10 URBs)
+               EP 0x03 (Sync OUT)  │  EP 0x81 (Async IN)
+                                  ▼
+                    DS-ORCA MK3 (MI_00 Audio)
+```
+
+---
+
+## Installation & Windows Test-Signing Notice
+
+64-bit Windows requires kernel-mode `.sys` drivers to be either EV/WHQL-signed or test-signed on a machine with Test-Signing enabled:
+
+1. Run once from an elevated Command Prompt on the target machine, then reboot:
+   ```cmd
+   bcdedit /set testsigning on
+   shutdown /r /t 0
+   ```
+2. Download and extract [`ds-orca-mk3-driver-v1.1.0-win64.zip`](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0) to a local folder (e.g., `C:\ds-orca-mk3-driver`).
+3. Plug in the DS-ORCA MK3 and run `install.bat` **as Administrator** (imports `ds_orca_test_root.cer`, installs `ds_orca_uac2.inf` v1.1.0.0, registers `ds_orca_asio64.dll` & `ds_orca_asio32.dll`, installs `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility minimized).
+4. To uninstall completely, run `uninstall.bat` **as Administrator**.
+
+---
+
+## Repository Layout & Building from Source
+
+```text
+ds-orca-mk3-driver/
+├── LICENSE        # MIT License
+├── README.md      # Indonesian homepage README
+├── README.en.md   # English README (this file)
+├── docs/          # Design specs, implementation plans, hardware recon & test reports
+├── shared/        # WOW64-safe kernel/user IOCTL, shared-memory ABI & panel IPC headers
+├── core/          # Pure C11 integer-only UAC2 parser, cadence, 24-bit PCM & SRC mixer
+├── driver/        # Pure WDM + PortCls WaveRT kernel driver (ds_orca_uac2.sys)
+├── asio/          # Dual-arch (x64/x86) ASIO 2.3 COM DLLs & modal fallback control panel
+├── panel/         # Native Win32 5-tab system-tray control panel (ds_orca_panel.exe)
+├── pkg/           # INF (v1.1.0.0), offline Windows 8.1+ install/uninstall scripts
+├── scripts/       # Build, static Win8.1 PE import audit & test-signing bundle scripts
+├── tools/         # Live UAC2 descriptor/WASAPI recon probe & PE import validator
+└── tests/         # Core C11 unit tests, x64/x86 ASIO compliance host & VM verify scripts
+```
+
+Build, audit, test, and package the complete 9-file signed bundle into `dist\ds-orca-mk3-driver\`:
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_dist.ps1
+```
+
+---
+
+## License & Disclaimer
+
+Released under the **MIT License**. See [LICENSE](LICENSE) for full terms.
+
+This is an independent open-source hardware enablement project and is not affiliated with, endorsed by, or supported by Dolphin Sound, C-Media Electronics, Avid Technology, or Steinberg Media Technologies. *ASIO is a registered trademark of Steinberg Media Technologies GmbH.*
