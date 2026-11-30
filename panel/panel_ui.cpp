@@ -439,16 +439,16 @@ void DsOrcaPanelUi::UpdateSnapshot(const DsOrcaPanelSnapshot& snap)
     wchar_t buf[256] = {};
 
     // Status tab
-    SetWindowTextW(m_stValState, snap.connected ? L"Connected (USB High-Speed)" : L"Disconnected");
+    SetTextIfChanged(m_stValState, snap.connected ? L"Connected (USB High-Speed)" : L"Disconnected");
     if (snap.connected && snap.sampleRate > 0) {
         swprintf_s(buf, L"%u Hz", snap.sampleRate);
     } else {
         wcscpy_s(buf, L"N/A");
     }
-    SetWindowTextW(m_stValRate, buf);
+    SetTextIfChanged(m_stValRate, buf);
 
     if (!snap.connected) {
-        SetWindowTextW(m_stValAsio, L"Disconnected");
+        SetTextIfChanged(m_stValAsio, L"Disconnected");
     } else if (snap.asioClientOpen) {
         const wchar_t* name = snap.asioClientName[0] ? snap.asioClientName : L"Unknown Client";
         if (snap.asioClientBits > 0) {
@@ -456,25 +456,25 @@ void DsOrcaPanelUi::UpdateSnapshot(const DsOrcaPanelSnapshot& snap)
         } else {
             swprintf_s(buf, L"Active — %s (PID %u)", name, snap.asioClientPid);
         }
-        SetWindowTextW(m_stValAsio, buf);
+        SetTextIfChanged(m_stValAsio, buf);
     } else {
-        SetWindowTextW(m_stValAsio, L"ASIO not active");
+        SetTextIfChanged(m_stValAsio, L"ASIO not active");
     }
 
     if (!snap.connected) {
-        SetWindowTextW(m_stValWdm, L"Disconnected");
+        SetTextIfChanged(m_stValWdm, L"Disconnected");
     } else if (snap.wavertRenderActive && snap.wavertCaptureActive) {
-        SetWindowTextW(m_stValWdm, L"Playback + Capture Active");
+        SetTextIfChanged(m_stValWdm, L"Playback + Capture Active");
     } else if (snap.wavertRenderActive) {
-        SetWindowTextW(m_stValWdm, L"Playback Active");
+        SetTextIfChanged(m_stValWdm, L"Playback Active");
     } else if (snap.wavertCaptureActive) {
-        SetWindowTextW(m_stValWdm, L"Capture Active");
+        SetTextIfChanged(m_stValWdm, L"Capture Active");
     } else {
-        SetWindowTextW(m_stValWdm, L"Idle");
+        SetTextIfChanged(m_stValWdm, L"Idle");
     }
 
     swprintf_s(buf, L"%u", snap.xrunCount);
-    SetWindowTextW(m_stValXruns, buf);
+    SetTextIfChanged(m_stValXruns, buf);
     EnableWindow(m_stBtnReset, snap.connected ? TRUE : FALSE);
 
     // Buffer Settings tab
@@ -495,13 +495,13 @@ void DsOrcaPanelUi::UpdateSnapshot(const DsOrcaPanelSnapshot& snap)
     } else {
         wcscpy_s(buf, L"N/A");
     }
-    SetWindowTextW(m_bufValRate, buf);
+    SetTextIfChanged(m_bufValRate, buf);
 
     DsOrcaFormatLatencyText(snap.inputLatencySamples, snap.sampleRate, buf, _countof(buf));
-    SetWindowTextW(m_bufValInLat, buf);
+    SetTextIfChanged(m_bufValInLat, buf);
     DsOrcaFormatLatencyText(snap.outputLatencySamples, snap.sampleRate, buf, _countof(buf));
-    SetWindowTextW(m_bufValOutLat, buf);
-    SetWindowTextW(m_bufValDaw, snap.asioClientOpen && snap.asioClientName[0] ? snap.asioClientName : L"None");
+    SetTextIfChanged(m_bufValOutLat, buf);
+    SetTextIfChanged(m_bufValDaw, snap.asioClientOpen && snap.asioClientName[0] ? snap.asioClientName : L"None");
 
     // Info tab
     if (snap.connected) {
@@ -538,11 +538,11 @@ void DsOrcaPanelUi::UpdateVolume(const DsOrcaVolumeState& vol)
     SendMessageW(m_volSldOutLeft, TBM_SETPOS, TRUE, lOut);
     SendMessageW(m_volSldOutRight, TBM_SETPOS, TRUE, rOut);
     swprintf_s(pct, L"%d%%", mOut);
-    SetWindowTextW(m_volValOutMaster, pct);
+    SetTextIfChanged(m_volValOutMaster, pct);
     swprintf_s(pct, L"%d%%", lOut);
-    SetWindowTextW(m_volValOutLeft, pct);
+    SetTextIfChanged(m_volValOutLeft, pct);
     swprintf_s(pct, L"%d%%", rOut);
-    SetWindowTextW(m_volValOutRight, pct);
+    SetTextIfChanged(m_volValOutRight, pct);
     SendMessageW(m_volChkOutMute, BM_SETCHECK, vol.renderMute ? BST_CHECKED : BST_UNCHECKED, 0);
 
     EnableWindow(m_volSldInMaster, vol.captureAvailable ? TRUE : FALSE);
@@ -550,7 +550,7 @@ void DsOrcaPanelUi::UpdateVolume(const DsOrcaVolumeState& vol)
     int mIn = static_cast<int>(vol.captureMaster * 100.0f + 0.5f);
     SendMessageW(m_volSldInMaster, TBM_SETPOS, TRUE, mIn);
     swprintf_s(pct, L"%d%%", mIn);
-    SetWindowTextW(m_volValInMaster, pct);
+    SetTextIfChanged(m_volValInMaster, pct);
     SendMessageW(m_volChkInMute, BM_SETCHECK, vol.captureMute ? BST_CHECKED : BST_UNCHECKED, 0);
 
     m_updatingUi = false;

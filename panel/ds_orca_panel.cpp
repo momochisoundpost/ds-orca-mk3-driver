@@ -32,7 +32,7 @@ struct DsOrcaAppState {
     NOTIFYICONDATAW     nid;
     bool                trayAdded;
     bool                exiting;
-    bool                removePending;
+    ULONGLONG           removeHoldUntilTick;
     UINT                wmShowPanel;
     UINT                wmExitPanel;
     UINT                wmTaskbarCreated;
@@ -175,14 +175,10 @@ static bool IsOurDeviceChange(const DsOrcaAppState* app, LPARAM lParam)
 
 static void RefreshSnapshotAndUi(DsOrcaAppState* app)
 {
-    if (app->removePending) {
-        ZeroMemory(&app->snapshot, sizeof(app->snapshot));
-        app->snapshot.connected = false;
-        app->ui.UpdateSnapshot(app->snapshot);
-        UpdateTrayAndWindowIcons(app);
-        return;
+    if (GetTickCount64() >= app->removeHoldUntilTick) {
+        app->removeHoldUntilTick = 0;
+        app->backend.EnsureConnected(app->hwnd);
     }
-    app->backend.EnsureConnected(app->hwnd);
     app->backend.QuerySnapshot(&app->snapshot);
     app->ui.UpdateSnapshot(app->snapshot);
     UpdateTrayAndWindowIcons(app);
@@ -317,18 +313,18 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         if (wParam == DBT_DEVICEQUERYREMOVE ||
             wParam == DBT_DEVICEREMOVEPENDING ||
             wParam == DBT_DEVICEREMOVECOMPLETE) {
-            app->removePending = true;
+            app->removeHoldUntilTick = GetTickCount64() + 2500ULL;
             app->backend.Disconnect();
             RefreshSnapshotAndUi(app);
             return TRUE;
         }
         if (wParam == DBT_DEVICEQUERYREMOVEFAILED) {
-            app->removePending = false;
+            app->removeHoldUntilTick = 0;
             RefreshSnapshotAndUi(app);
             return TRUE;
         }
         if (wParam == DBT_DEVICEARRIVAL) {
-            app->removePending = false;
+            app->removeHoldUntilTick = 0;
             RefreshSnapshotAndUi(app);
             app->volume.RefreshEndpoints();
             DsOrcaVolumeState vs = {};
