@@ -9,7 +9,7 @@ Driver *open-source* buatan komunitas untuk **Dolphin Sound DS-ORCA MK3** (`USB\
 Dirancang khusus untuk kebutuhan *home recording* supaya DS-ORCA MK3 bisa langsung dipakai rekaman dan *mixing* layaknya *audio interface* studio profesional — **dengan ASIO native, multi-client audio, dan Control Panel di System Tray, tanpa perlu ASIO4ALL atau Voicemeeter**.
 
 > **Rilis Terbaru:** [**v1.1.0 — Download Paket Offline (`ds-orca-mk3-driver-v1.1.0-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0)  
-> **Sudah Dites Stabil:** **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, & **REAPER**
+> **Sudah Dites Stabil:** **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, **REAPER**, & **Ableton Live**
 
 ---
 
@@ -27,7 +27,7 @@ Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel
 ## Fitur Utama
 
 - **Jalan di Windows 8.1, 10, dan 11 (64-bit):** Cocok juga untuk PC/laptop lawas berbasis Windows 8.1 yang tidak memiliki driver USB Audio 2.0 bawaan.
-- **ASIO Native (64-bit & 32-bit):** Sudah dites stabil di **Pro Tools 12.5** (Windows 8.1), **Nuendo 14** (Windows 10), **FL Studio**, dan **REAPER**, serta mendukung DAW 64-bit maupun 32-bit lain (Cubase, Studio One, dll.) dengan *sample rate* `44.1 / 48 / 96 kHz` (hingga `192 kHz`) dan *buffer size* `64`–`2048` samples.
+- **ASIO Native (64-bit & 32-bit):** Sudah dites stabil di **Pro Tools 12.5** (Windows 8.1), **Nuendo 14** (Windows 10), **FL Studio**, **REAPER**, dan **Ableton Live**, serta mendukung DAW 64-bit maupun 32-bit lain (Cubase, Studio One, dll.) dengan *sample rate* `44.1 / 48 / 96 kHz` (hingga `192 kHz`) dan *buffer size* `64`–`2048` samples.
 - **Multi-Client Audio (DAW & Suara Windows Bunyi Barengan):** Buka DAW sambil memutar referensi di YouTube, Spotify, atau mengecek sampel di Explorer tanpa rebutan *soundcard* — meskipun *sample rate* Windows dan DAW berbeda.
 - **Control Panel di System Tray (`ds_orca_panel.exe`):**
   - 5 tab rapi bergaya utility audio profesional: **Status**, **Buffer Settings**, **Volume**, **Info**, dan **About**.
@@ -65,6 +65,8 @@ Klik kanan **`uninstall.bat`** → **Run as Administrator**. Script akan menutup
   - Sebagai saran tambahan, coba matikan fitur **Hyper-Threading / SMT** di BIOS/UEFI — terutama pada prosesor yang memisahkan *Performance Core* (P-core) dan *Efficiency Core* (E-core).
 - **Buffer Size di bawah 256 samples / Sample Rate di atas 48 kHz:**
   - Atur **Processor Scheduling** Windows ke **Background Services** (*Control Panel → System → Advanced system settings → Performance Settings → Advanced → Adjust for best performance of: **Background services***) agar penjadwalan audio *real-time* lebih stabil.
+- **Penggunaan CPU di Ableton Live pada *buffer size* rendah:**
+  - Di **Ableton Live**, penggunaan CPU yang lebih tinggi saat menjalankan sesi di *buffer size* rendah adalah hal normal pada mode *real-time* ASIO. Naikkan *buffer size* (misalnya ke `256`–`512 samples`) atau aktifkan **Safe Mode** saat proyek mulai padat.
 - **Pengguna Virtual Machine (VM):**
   - Jika menjalankan driver ini di dalam VM, usahakan lakukan **PCIe passthrough** langsung untuk kartu/kontroller USB khusus (bukan USB passthrough emulasi biasa) dan aktifkan fitur **CPU pinning** untuk meminimalkan *stutter* atau *jitter* USB.
 
