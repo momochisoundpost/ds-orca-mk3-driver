@@ -517,77 +517,85 @@ static int RunUnitTests(const wchar_t* dllPath) {
         std::printf("[INFO] Hardware detected during --unit; skipping offline-only failure check\n");
     }
 
-    // Verify controlPanel() does not block concurrent outputReady() / getSamplePosition()
     {
-        struct PanelRtProbeParams {
-            IASIO* asio = nullptr;
-            std::atomic<bool> stop{ false };
-            std::atomic<uint32_t> iterations{ 0 };
-        } rtProbe;
-        rtProbe.asio = asio;
+        wchar_t installedPanelPath[MAX_PATH] = {};
+        if (FindWindowW(DSORCA_PANEL_WND_CLASS, nullptr) == nullptr &&
+            !DsOrcaResolveInstalledPanelPath(installedPanelPath, _countof(installedPanelPath))) {
+            // Verify controlPanel() does not block concurrent outputReady() / getSamplePosition()
+            {
+                struct PanelRtProbeParams {
+                    IASIO* asio = nullptr;
+                    std::atomic<bool> stop{ false };
+                    std::atomic<uint32_t> iterations{ 0 };
+                } rtProbe;
+                rtProbe.asio = asio;
 
-        HANDLE probeThread = CreateThread(
-            nullptr,
-            0,
-            [](LPVOID ctx) -> DWORD {
-                auto* p = reinterpret_cast<PanelRtProbeParams*>(ctx);
-                while (!p->stop.load(std::memory_order_acquire)) {
-                    (void)p->asio->outputReady();
-                    ASIOSamples sPos{};
-                    ASIOTimeStamp tStamp{};
-                    (void)p->asio->getSamplePosition(&sPos, &tStamp);
-                    p->iterations.fetch_add(1u, std::memory_order_relaxed);
-                    Sleep(0);
-                }
-                return 0;
-            },
-            &rtProbe,
-            0,
-            nullptr);
-        TEST_ASSERT(probeThread != nullptr);
+                HANDLE probeThread = CreateThread(
+                    nullptr,
+                    0,
+                    [](LPVOID ctx) -> DWORD {
+                        auto* p = reinterpret_cast<PanelRtProbeParams*>(ctx);
+                        while (!p->stop.load(std::memory_order_acquire)) {
+                            (void)p->asio->outputReady();
+                            ASIOSamples sPos{};
+                            ASIOTimeStamp tStamp{};
+                            (void)p->asio->getSamplePosition(&sPos, &tStamp);
+                            p->iterations.fetch_add(1u, std::memory_order_relaxed);
+                            Sleep(0);
+                        }
+                        return 0;
+                    },
+                    &rtProbe,
+                    0,
+                    nullptr);
+                TEST_ASSERT(probeThread != nullptr);
 
-        PanelAutomationParams pRt{};
-        pRt.expectInitialSamples = 0u;
-        pRt.selectSamples = 0u;
-        pRt.clickOk = false;
-        pRt.verifyOptions = false;
-        RunControlPanelAutomated(asio, pRt);
+                PanelAutomationParams pRt{};
+                pRt.expectInitialSamples = 0u;
+                pRt.selectSamples = 0u;
+                pRt.clickOk = false;
+                pRt.verifyOptions = false;
+                RunControlPanelAutomated(asio, pRt);
 
-        rtProbe.stop.store(true, std::memory_order_release);
-        TEST_ASSERT(WaitForSingleObject(probeThread, 5000) == WAIT_OBJECT_0);
-        CloseHandle(probeThread);
-        TEST_ASSERT(rtProbe.iterations.load() > 0u);
-        std::printf("[PASS] Concurrent controlPanel() + outputReady()/getSamplePosition() (%lu iterations)\n",
-            static_cast<unsigned long>(rtProbe.iterations.load()));
+                rtProbe.stop.store(true, std::memory_order_release);
+                TEST_ASSERT(WaitForSingleObject(probeThread, 5000) == WAIT_OBJECT_0);
+                CloseHandle(probeThread);
+                TEST_ASSERT(rtProbe.iterations.load() > 0u);
+                std::printf("[PASS] Concurrent controlPanel() + outputReady()/getSamplePosition() (%lu iterations)\n",
+                    static_cast<unsigned long>(rtProbe.iterations.load()));
+            }
+
+            // Verify controlPanel() dialog & HKCU\Software\DS-ORCA-MK3\ASIO BufferSamples validation
+            RegBufferBackup backup = BackupBufferRegistry();
+            WriteBufferRegistryRaw(100u); // Invalid non-power-of-two size -> must fallback to 256
+            {
+                PanelAutomationParams p1{};
+                p1.expectInitialSamples = 256u;
+                p1.selectSamples = 512u;
+                p1.clickOk = true;
+                p1.verifyOptions = true;
+                RunControlPanelAutomated(asio, p1);
+
+                DWORD readBack = 0;
+                TEST_ASSERT(ReadBufferRegistry(readBack) && readBack == 512u);
+            }
+            {
+                PanelAutomationParams p2{};
+                p2.expectInitialSamples = 512u;
+                p2.selectSamples = 1024u;
+                p2.clickOk = false; // Cancel must leave 512 untouched
+                p2.verifyOptions = false;
+                RunControlPanelAutomated(asio, p2);
+
+                DWORD readBack = 0;
+                TEST_ASSERT(ReadBufferRegistry(readBack) && readBack == 512u);
+            }
+            RestoreBufferRegistry(backup);
+            std::printf("[PASS] Control panel & HKCU BufferSamples (64..2048) persistence verified\n");
+        } else {
+            std::printf("[PASS] Embedded controlPanel() dialog automation skipped (external panel installed or running)\n");
+        }
     }
-
-    // Verify controlPanel() dialog & HKCU\Software\DS-ORCA-MK3\ASIO BufferSamples validation
-    RegBufferBackup backup = BackupBufferRegistry();
-    WriteBufferRegistryRaw(100u); // Invalid non-power-of-two size -> must fallback to 256
-    {
-        PanelAutomationParams p1{};
-        p1.expectInitialSamples = 256u;
-        p1.selectSamples = 512u;
-        p1.clickOk = true;
-        p1.verifyOptions = true;
-        RunControlPanelAutomated(asio, p1);
-
-        DWORD readBack = 0;
-        TEST_ASSERT(ReadBufferRegistry(readBack) && readBack == 512u);
-    }
-    {
-        PanelAutomationParams p2{};
-        p2.expectInitialSamples = 512u;
-        p2.selectSamples = 1024u;
-        p2.clickOk = false; // Cancel must leave 512 untouched
-        p2.verifyOptions = false;
-        RunControlPanelAutomated(asio, p2);
-
-        DWORD readBack = 0;
-        TEST_ASSERT(ReadBufferRegistry(readBack) && readBack == 512u);
-    }
-    RestoreBufferRegistry(backup);
-    std::printf("[PASS] Control panel & HKCU BufferSamples (64..2048) persistence verified\n");
 
     // 1. SafeMode (0/1) and ConfigGeneration registry helpers (HKCU\Software\DS-ORCA-MK3\ASIO)
     {
@@ -636,7 +644,8 @@ static int RunUnitTests(const wchar_t* dllPath) {
     // 4. IASIO::controlPanel() falls back cleanly to embedded modal dialog when no external panel is installed
     {
         wchar_t panelPath[MAX_PATH] = {};
-        if (!DsOrcaResolveInstalledPanelPath(panelPath, MAX_PATH)) {
+        if (FindWindowW(DSORCA_PANEL_WND_CLASS, nullptr) == nullptr &&
+            !DsOrcaResolveInstalledPanelPath(panelPath, _countof(panelPath))) {
             PanelAutomationParams pFallback{};
             pFallback.expectInitialSamples = 0u;
             pFallback.selectSamples = 0u;

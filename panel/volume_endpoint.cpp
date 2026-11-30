@@ -276,6 +276,7 @@ bool DsOrcaVolumeManager::GetState(DsOrcaVolumeState* out) const
     if (m_renderVol) {
         out->renderAvailable = true;
         m_renderVol->GetMasterVolumeLevelScalar(&out->renderMaster);
+        m_renderVol->GetMasterVolumeLevel(&out->renderMasterDb);
         UINT ch = 0;
         if (SUCCEEDED(m_renderVol->GetChannelCount(&ch)) && ch >= 2) {
             m_renderVol->GetChannelVolumeLevelScalar(0, &out->renderLeft);
@@ -292,6 +293,7 @@ bool DsOrcaVolumeManager::GetState(DsOrcaVolumeState* out) const
     if (m_captureVol) {
         out->captureAvailable = true;
         m_captureVol->GetMasterVolumeLevelScalar(&out->captureMaster);
+        m_captureVol->GetMasterVolumeLevel(&out->captureMasterDb);
         BOOL muted = FALSE;
         m_captureVol->GetMute(&muted);
         out->captureMute = (muted != FALSE);

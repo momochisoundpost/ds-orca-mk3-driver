@@ -15,12 +15,14 @@
 struct DsOrcaVolumeState {
     bool  renderAvailable;
     float renderMaster;   // 0.0f .. 1.0f
+    float renderMasterDb; // dB
     float renderLeft;     // 0.0f .. 1.0f
     float renderRight;    // 0.0f .. 1.0f
     bool  renderMute;
 
     bool  captureAvailable;
     float captureMaster;  // 0.0f .. 1.0f
+    float captureMasterDb;// dB
     bool  captureMute;
 };
 

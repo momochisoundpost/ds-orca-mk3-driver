@@ -81,7 +81,10 @@ bool DsOrcaParsePanelCli(int argc, wchar_t** argv, DsOrcaPanelCliOptions* out)
             out->exitExisting = true;
         } else if (_wcsicmp(argv[i], L"--self-test") == 0) {
             out->selfTest = true;
-        } else if (_wcsicmp(argv[i], L"--tab") == 0 && (i + 1) < argc && argv[i + 1]) {
+        } else if (_wcsicmp(argv[i], L"--tab") == 0) {
+            if ((i + 1) >= argc || !argv[i + 1]) {
+                return false;
+            }
             const wchar_t* tab = argv[++i];
             if (_wcsicmp(tab, L"status") == 0) out->initialTab = DSORCA_TAB_STATUS;
             else if (_wcsicmp(tab, L"buffer") == 0) out->initialTab = DSORCA_TAB_BUFFER;
@@ -163,6 +166,19 @@ bool DsOrcaPanelBackend::EnsureConnected(HWND notifyWnd)
                     m_handleNotify = RegisterDeviceNotificationW(
                         notifyWnd, &dbh, DEVICE_NOTIFY_WINDOW_HANDLE);
                 }
+                bool regSafe = false;
+                ReadAsioRegistrySettings(nullptr, &regSafe);
+                ULONG safeVal = regSafe ? 1u : 0u;
+                DWORD br = 0;
+                DeviceIoControl(
+                    m_ctrlHandle,
+                    IOCTL_DSORCA_SET_SAFE_MODE,
+                    &safeVal,
+                    sizeof(safeVal),
+                    nullptr,
+                    0,
+                    &br,
+                    nullptr);
                 free(buf);
                 break;
             }

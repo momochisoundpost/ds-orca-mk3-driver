@@ -123,6 +123,27 @@ static int RunSelfTest()
         failures++;
     }
 
+    // 7. Dangling --tab without argument must fail
+    wchar_t* argv3[] = { arg0, arg2 };
+    if (DsOrcaParsePanelCli(2, argv3, &opts)) {
+        wprintf(L"FAIL: CLI parse dangling --tab should fail\n");
+        failures++;
+    }
+
+    // 8. Volume dB formatting
+    swprintf_s(buf, L"%d%% (%.1f dB)", 100, 0.0);
+    if (wcscmp(buf, L"100% (0.0 dB)") != 0) {
+        wprintf(L"FAIL: volume dB format got '%s'\n", buf);
+        failures++;
+    }
+
+    // 9. Tray header formatting
+    swprintf_s(buf, L"DS-ORCA MK3 \x2014 ASIO: %s", L"ProTools.exe");
+    if (wcscmp(buf, L"DS-ORCA MK3 \x2014 ASIO: ProTools.exe") != 0) {
+        wprintf(L"FAIL: tray header format got '%s'\n", buf);
+        failures++;
+    }
+
     if (failures == 0) {
         wprintf(L"PASS: all ds_orca_panel self-tests passed\n");
         return 0;
@@ -224,6 +245,19 @@ static void ShowTrayContextMenu(DsOrcaAppState* app)
         AppendMenuW(bufMenu, flags, ids[i], label);
     }
 
+    wchar_t header[128] = {};
+    if (!app->snapshot.connected) {
+        wcscpy_s(header, L"DS-ORCA MK3 \x2014 Disconnected");
+    } else if (app->snapshot.asioClientOpen && app->snapshot.asioClientName[0] != L'\0') {
+        swprintf_s(header, L"DS-ORCA MK3 \x2014 ASIO: %s", app->snapshot.asioClientName);
+    } else if (app->snapshot.asioClientOpen) {
+        wcscpy_s(header, L"DS-ORCA MK3 \x2014 ASIO Active");
+    } else {
+        wcscpy_s(header, L"DS-ORCA MK3 \x2014 Ready");
+    }
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, header);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
     AppendMenuW(menu, MF_STRING, IDM_TRAY_OPEN, L"Open Control Panel");
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(bufMenu), L"Preferred Buffer Size");
     AppendMenuW(menu, MF_STRING | (app->snapshot.safeMode ? MF_CHECKED : 0), IDM_TRAY_SAFE_MODE, L"Safe Mode");
@@ -248,11 +282,11 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
-    if (msg == app->wmShowPanel) {
+    if (app->wmShowPanel != 0 && msg == app->wmShowPanel) {
         ShowPanelWindow(app, static_cast<int>(wParam));
         return 0;
     }
-    if (msg == app->wmExitPanel) {
+    if (app->wmExitPanel != 0 && msg == app->wmExitPanel) {
         app->exiting = true;
         DestroyWindow(hwnd);
         return 0;
@@ -266,6 +300,9 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     switch (msg) {
     case WM_CREATE:
         app->hwnd = hwnd;
+        if (app->wmShowPanel != 0) {
+            ChangeWindowMessageFilterEx(hwnd, app->wmShowPanel, MSGFLT_ALLOW, nullptr);
+        }
         app->ui.CreateControls(hwnd, app->hInst);
         app->volume.Initialize(hwnd);
         {
@@ -472,13 +509,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     }
 
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
-    if (hMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+    DWORD mutexErr = GetLastError();
+    if ((hMutex != nullptr && mutexErr == ERROR_ALREADY_EXISTS) ||
+        (hMutex == nullptr && mutexErr == ERROR_ACCESS_DENIED)) {
         HWND existing = FindWindowW(DSORCA_PANEL_WND_CLASS, nullptr);
         if (existing && !opts.minimized) {
             PostMessageW(existing, wmShow,
                          static_cast<WPARAM>(opts.initialTab >= 0 ? opts.initialTab : 0), 0);
         }
-        CloseHandle(hMutex);
+        if (hMutex) CloseHandle(hMutex);
         return 0;
     }
 
@@ -495,9 +534,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     app.wmExitPanel = wmExit;
     app.wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     app.currentIconState = DSORCA_ICON_DISCONNECTED;
+    int smCx = GetSystemMetrics(SM_CXSMICON);
+    int lgCx = GetSystemMetrics(SM_CXICON);
+    if (smCx <= 0) smCx = 16;
+    if (lgCx <= 0) lgCx = 32;
     for (int i = 0; i < 3; ++i) {
-        app.iconSmall[i] = DsOrcaCreateStatusIcon(16, static_cast<DsOrcaIconState>(i));
-        app.iconLarge[i] = DsOrcaCreateStatusIcon(32, static_cast<DsOrcaIconState>(i));
+        app.iconSmall[i] = DsOrcaCreateStatusIcon(smCx, static_cast<DsOrcaIconState>(i));
+        app.iconLarge[i] = DsOrcaCreateStatusIcon(lgCx, static_cast<DsOrcaIconState>(i));
     }
     g_app = &app;
 
@@ -512,8 +555,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
     wc.hIconSm = app.iconSmall[DSORCA_ICON_DISCONNECTED];
     RegisterClassExW(&wc);
 
+    int dpi = 96;
+    HDC hdcScreen = GetDC(nullptr);
+    if (hdcScreen) {
+        int px = GetDeviceCaps(hdcScreen, LOGPIXELSX);
+        if (px > 0) dpi = px;
+        ReleaseDC(nullptr, hdcScreen);
+    }
+
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT rc = { 0, 0, 492, 316 };
+    RECT rc = { 0, 0, MulDiv(492, dpi, 96), MulDiv(316, dpi, 96) };
     AdjustWindowRectEx(&rc, style, FALSE, 0);
 
     HWND hwnd = CreateWindowExW(
@@ -532,6 +583,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 
         MSG msg = {};
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE &&
+                (msg.hwnd == hwnd || IsChild(hwnd, msg.hwnd))) {
+                HidePanelToTray(&app);
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

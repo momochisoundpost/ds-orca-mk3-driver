@@ -936,11 +936,15 @@ public:
 
         HWND hPanel = FindWindowW(DSORCA_PANEL_WND_CLASS, nullptr);
         if (hPanel != nullptr) {
-            UINT msg = RegisterWindowMessageW(DSORCA_WM_SHOW_PANEL_MSG);
-            if (msg != 0) {
-                PostMessageW(hPanel, msg, static_cast<WPARAM>(DSORCA_TAB_BUFFER), 0);
+            DWORD panelPid = 0;
+            GetWindowThreadProcessId(hPanel, &panelPid);
+            if (panelPid != 0) {
+                AllowSetForegroundWindow(panelPid);
             }
-            return ASE_OK;
+            UINT msg = RegisterWindowMessageW(DSORCA_WM_SHOW_PANEL_MSG);
+            if (msg != 0 && PostMessageW(hPanel, msg, static_cast<WPARAM>(DSORCA_TAB_BUFFER), 0) != FALSE) {
+                return ASE_OK;
+            }
         }
 
         wchar_t panelPath[MAX_PATH] = {};
@@ -1089,7 +1093,9 @@ private:
                 LeaveCriticalSection(&self->m_cs);
 
                 if (changed && cb.asioMessage != nullptr) {
-                    cb.asioMessage(kAsioResetRequest, 0, nullptr, nullptr);
+                    if (cb.asioMessage(kAsioSelectorSupported, kAsioResetRequest, nullptr, nullptr) == 1L) {
+                        cb.asioMessage(kAsioResetRequest, 0, nullptr, nullptr);
+                    }
                 }
             } else {
                 break;

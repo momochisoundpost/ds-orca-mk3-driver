@@ -46,15 +46,41 @@ void ShowControls(const HWND* hwnds, size_t count, int nCmdShow)
     }
 }
 
+int GetSystemDpi()
+{
+    int dpi = 96;
+    HDC hdc = GetDC(nullptr);
+    if (hdc) {
+        int px = GetDeviceCaps(hdc, LOGPIXELSX);
+        if (px > 0) dpi = px;
+        ReleaseDC(nullptr, hdc);
+    }
+    return dpi;
+}
+
+int S(int px, int dpi)
+{
+    return MulDiv(px, dpi, 96);
+}
+
 void SetListRow(HWND list, int row, const wchar_t* prop, const wchar_t* val)
 {
-    LVITEMW item = {};
-    item.mask = LVIF_TEXT;
-    item.iItem = row;
-    item.iSubItem = 0;
-    item.pszText = const_cast<LPWSTR>(prop);
-    ListView_SetItem(list, &item);
-    ListView_SetItemText(list, row, 1, const_cast<LPWSTR>(val));
+    wchar_t curProp[128] = {};
+    ListView_GetItemText(list, row, 0, curProp, _countof(curProp));
+    if (wcscmp(curProp, prop) != 0) {
+        LVITEMW item = {};
+        item.mask = LVIF_TEXT;
+        item.iItem = row;
+        item.iSubItem = 0;
+        item.pszText = const_cast<LPWSTR>(prop);
+        ListView_SetItem(list, &item);
+    }
+
+    wchar_t curVal[256] = {};
+    ListView_GetItemText(list, row, 1, curVal, _countof(curVal));
+    if (wcscmp(curVal, val) != 0) {
+        ListView_SetItemText(list, row, 1, const_cast<LPWSTR>(val));
+    }
 }
 
 void SetTextIfChanged(HWND hwnd, const wchar_t* text)
@@ -204,12 +230,14 @@ bool DsOrcaPanelUi::CreateControls(HWND parent, HINSTANCE hInst)
         m_boldFont = m_font;
     }
 
+    int dpi = GetSystemDpi();
+    int pad = S(10, dpi);
     RECT rc = {};
     GetClientRect(parent, &rc);
     m_tabCtrl = CreateWindowExW(
         0, WC_TABCONTROLW, L"",
         WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-        10, 10, rc.right - 20, rc.bottom - 20,
+        pad, pad, rc.right - (pad * 2), rc.bottom - (pad * 2),
         parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_TAB_MAIN)), hInst, nullptr);
     SendMessageW(m_tabCtrl, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
 
@@ -231,36 +259,38 @@ bool DsOrcaPanelUi::CreateControls(HWND parent, HINSTANCE hInst)
 
 void DsOrcaPanelUi::CreateTabPageControls(HWND parent, HINSTANCE hInst)
 {
+    int dpi = GetSystemDpi();
+
     // --- Tab 0: Status ---
-    m_stGroup = CreateGroup(parent, hInst, m_boldFont, L"Device Status", 24, 46, 444, 240, IDC_ST_GROUP_DEVICE);
-    m_stLblState = CreateLabel(parent, hInst, m_font, L"Connection:", 40, 76, 120, 20);
-    m_stValState = CreateLabel(parent, hInst, m_boldFont, L"Disconnected", 170, 76, 280, 20, IDC_ST_VAL_STATE);
+    m_stGroup = CreateGroup(parent, hInst, m_boldFont, L"Device Status", S(24, dpi), S(46, dpi), S(444, dpi), S(240, dpi), IDC_ST_GROUP_DEVICE);
+    m_stLblState = CreateLabel(parent, hInst, m_font, L"Connection:", S(40, dpi), S(76, dpi), S(120, dpi), S(20, dpi));
+    m_stValState = CreateLabel(parent, hInst, m_boldFont, L"Disconnected", S(170, dpi), S(76, dpi), S(280, dpi), S(20, dpi), IDC_ST_VAL_STATE);
 
-    m_stLblRate = CreateLabel(parent, hInst, m_font, L"Sample Rate:", 40, 106, 120, 20);
-    m_stValRate = CreateLabel(parent, hInst, m_font, L"N/A", 170, 106, 280, 20, IDC_ST_VAL_RATE);
+    m_stLblRate = CreateLabel(parent, hInst, m_font, L"Sample Rate:", S(40, dpi), S(106, dpi), S(120, dpi), S(20, dpi));
+    m_stValRate = CreateLabel(parent, hInst, m_font, L"N/A", S(170, dpi), S(106, dpi), S(280, dpi), S(20, dpi), IDC_ST_VAL_RATE);
 
-    m_stLblAsio = CreateLabel(parent, hInst, m_font, L"ASIO Client:", 40, 136, 120, 20);
-    m_stValAsio = CreateLabel(parent, hInst, m_font, L"ASIO not active", 170, 136, 280, 20, IDC_ST_VAL_ASIO);
+    m_stLblAsio = CreateLabel(parent, hInst, m_font, L"ASIO Client:", S(40, dpi), S(136, dpi), S(120, dpi), S(20, dpi));
+    m_stValAsio = CreateLabel(parent, hInst, m_font, L"ASIO not active", S(170, dpi), S(136, dpi), S(280, dpi), S(20, dpi), IDC_ST_VAL_ASIO);
 
-    m_stLblWdm = CreateLabel(parent, hInst, m_font, L"WDM Audio:", 40, 166, 120, 20);
-    m_stValWdm = CreateLabel(parent, hInst, m_font, L"Idle", 170, 166, 280, 20, IDC_ST_VAL_WDM);
+    m_stLblWdm = CreateLabel(parent, hInst, m_font, L"WDM Audio:", S(40, dpi), S(166, dpi), S(120, dpi), S(20, dpi));
+    m_stValWdm = CreateLabel(parent, hInst, m_font, L"Idle", S(170, dpi), S(166, dpi), S(280, dpi), S(20, dpi), IDC_ST_VAL_WDM);
 
-    m_stLblXruns = CreateLabel(parent, hInst, m_font, L"USB Xruns:", 40, 198, 120, 20);
-    m_stValXruns = CreateLabel(parent, hInst, m_font, L"0", 170, 198, 140, 20, IDC_ST_VAL_XRUN);
+    m_stLblXruns = CreateLabel(parent, hInst, m_font, L"USB Xruns:", S(40, dpi), S(198, dpi), S(120, dpi), S(20, dpi));
+    m_stValXruns = CreateLabel(parent, hInst, m_font, L"0", S(170, dpi), S(198, dpi), S(140, dpi), S(20, dpi), IDC_ST_VAL_XRUN);
     m_stBtnReset = CreateWindowExW(
         0, L"BUTTON", L"Reset",
         WS_CHILD | BS_PUSHBUTTON,
-        350, 194, 90, 26,
+        S(350, dpi), S(194, dpi), S(90, dpi), S(26, dpi),
         parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_ST_BTN_RESET_XRUN)), hInst, nullptr);
     SendMessageW(m_stBtnReset, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
 
     // --- Tab 1: Buffer Settings ---
-    m_bufGroupSet = CreateGroup(parent, hInst, m_boldFont, L"ASIO Buffer Settings", 24, 46, 444, 102, IDC_BUF_GROUP_SETTINGS);
-    m_bufLblSize = CreateLabel(parent, hInst, m_font, L"Preferred ASIO Buffer Size:", 40, 76, 180, 20);
+    m_bufGroupSet = CreateGroup(parent, hInst, m_boldFont, L"ASIO Buffer Settings", S(24, dpi), S(46, dpi), S(444, dpi), S(102, dpi), IDC_BUF_GROUP_SETTINGS);
+    m_bufLblSize = CreateLabel(parent, hInst, m_font, L"Preferred ASIO Buffer Size:", S(40, dpi), S(76, dpi), S(180, dpi), S(20, dpi));
     m_bufCombo = CreateWindowExW(
         0, L"COMBOBOX", L"",
         WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL,
-        230, 72, 160, 180,
+        S(230, dpi), S(72, dpi), S(160, dpi), S(180, dpi),
         parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_BUF_COMBO_SIZE)), hInst, nullptr);
     SendMessageW(m_bufCombo, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
     PopulateBufferCombo();
@@ -268,47 +298,47 @@ void DsOrcaPanelUi::CreateTabPageControls(HWND parent, HINSTANCE hInst)
     m_bufChkSafe = CreateWindowExW(
         0, L"BUTTON", L"Safe Mode (extra stability margin)",
         WS_CHILD | BS_AUTOCHECKBOX,
-        40, 110, 320, 22,
+        S(40, dpi), S(110, dpi), S(320, dpi), S(22, dpi),
         parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_BUF_CHK_SAFE_MODE)), hInst, nullptr);
     SendMessageW(m_bufChkSafe, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
 
-    m_bufGroupStat = CreateGroup(parent, hInst, m_boldFont, L"ASIO Status", 24, 160, 444, 136, IDC_BUF_GROUP_STATUS);
-    m_bufLblRate = CreateLabel(parent, hInst, m_font, L"Current Sample Rate:", 40, 188, 150, 20);
-    m_bufValRate = CreateLabel(parent, hInst, m_font, L"N/A", 200, 188, 250, 20, IDC_BUF_VAL_RATE);
-    m_bufLblInLat = CreateLabel(parent, hInst, m_font, L"Input Latency:", 40, 214, 150, 20);
-    m_bufValInLat = CreateLabel(parent, hInst, m_font, L"N/A", 200, 214, 250, 20, IDC_BUF_VAL_IN_LAT);
-    m_bufLblOutLat = CreateLabel(parent, hInst, m_font, L"Output Latency:", 40, 240, 150, 20);
-    m_bufValOutLat = CreateLabel(parent, hInst, m_font, L"N/A", 200, 240, 250, 20, IDC_BUF_VAL_OUT_LAT);
-    m_bufLblDaw = CreateLabel(parent, hInst, m_font, L"Active DAW:", 40, 266, 150, 20);
-    m_bufValDaw = CreateLabel(parent, hInst, m_font, L"None", 200, 266, 250, 20, IDC_BUF_VAL_DAW);
+    m_bufGroupStat = CreateGroup(parent, hInst, m_boldFont, L"ASIO Status", S(24, dpi), S(160, dpi), S(444, dpi), S(136, dpi), IDC_BUF_GROUP_STATUS);
+    m_bufLblRate = CreateLabel(parent, hInst, m_font, L"Current Sample Rate:", S(40, dpi), S(188, dpi), S(150, dpi), S(20, dpi));
+    m_bufValRate = CreateLabel(parent, hInst, m_font, L"N/A", S(200, dpi), S(188, dpi), S(250, dpi), S(20, dpi), IDC_BUF_VAL_RATE);
+    m_bufLblInLat = CreateLabel(parent, hInst, m_font, L"Input Latency:", S(40, dpi), S(214, dpi), S(150, dpi), S(20, dpi));
+    m_bufValInLat = CreateLabel(parent, hInst, m_font, L"N/A", S(200, dpi), S(214, dpi), S(250, dpi), S(20, dpi), IDC_BUF_VAL_IN_LAT);
+    m_bufLblOutLat = CreateLabel(parent, hInst, m_font, L"Output Latency:", S(40, dpi), S(240, dpi), S(150, dpi), S(20, dpi));
+    m_bufValOutLat = CreateLabel(parent, hInst, m_font, L"N/A", S(200, dpi), S(240, dpi), S(250, dpi), S(20, dpi), IDC_BUF_VAL_OUT_LAT);
+    m_bufLblDaw = CreateLabel(parent, hInst, m_font, L"Active DAW:", S(40, dpi), S(266, dpi), S(150, dpi), S(20, dpi));
+    m_bufValDaw = CreateLabel(parent, hInst, m_font, L"None", S(200, dpi), S(266, dpi), S(250, dpi), S(20, dpi), IDC_BUF_VAL_DAW);
 
     // --- Tab 2: Volume ---
-    m_volGroupOut = CreateGroup(parent, hInst, m_boldFont, L"Output: Speakers (USB Playback)", 24, 46, 444, 146, IDC_VOL_GROUP_OUT);
-    m_volLblOutMaster = CreateLabel(parent, hInst, m_font, L"Master:", 40, 74, 70, 20);
+    m_volGroupOut = CreateGroup(parent, hInst, m_boldFont, L"Output: Speakers (USB Playback)", S(24, dpi), S(46, dpi), S(444, dpi), S(146, dpi), IDC_VOL_GROUP_OUT);
+    m_volLblOutMaster = CreateLabel(parent, hInst, m_font, L"Master:", S(40, dpi), S(74, dpi), S(70, dpi), S(20, dpi));
     m_volSldOutMaster = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_AUTOTICKS,
-                                        115, 70, 215, 26, parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_MASTER)), hInst, nullptr);
-    m_volValOutMaster = CreateLabel(parent, hInst, m_font, L"100%", 338, 74, 48, 20, IDC_VOL_VAL_OUT_MASTER);
+                                        S(115, dpi), S(70, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_MASTER)), hInst, nullptr);
+    m_volValOutMaster = CreateLabel(parent, hInst, m_font, L"100% (0.0 dB)", S(296, dpi), S(74, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_OUT_MASTER);
     m_volChkOutMute = CreateWindowExW(0, L"BUTTON", L"Mute", WS_CHILD | BS_AUTOCHECKBOX,
-                                      394, 72, 62, 22, parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_CHK_OUT_MUTE)), hInst, nullptr);
+                                      S(394, dpi), S(72, dpi), S(62, dpi), S(22, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_CHK_OUT_MUTE)), hInst, nullptr);
     SendMessageW(m_volChkOutMute, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
 
-    m_volLblOutLeft = CreateLabel(parent, hInst, m_font, L"Left:", 40, 108, 70, 20);
+    m_volLblOutLeft = CreateLabel(parent, hInst, m_font, L"Left:", S(40, dpi), S(108, dpi), S(70, dpi), S(20, dpi));
     m_volSldOutLeft = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_AUTOTICKS,
-                                      115, 104, 215, 26, parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_LEFT)), hInst, nullptr);
-    m_volValOutLeft = CreateLabel(parent, hInst, m_font, L"100%", 338, 108, 48, 20, IDC_VOL_VAL_OUT_LEFT);
+                                      S(115, dpi), S(104, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_LEFT)), hInst, nullptr);
+    m_volValOutLeft = CreateLabel(parent, hInst, m_font, L"100%", S(296, dpi), S(108, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_OUT_LEFT);
 
-    m_volLblOutRight = CreateLabel(parent, hInst, m_font, L"Right:", 40, 142, 70, 20);
+    m_volLblOutRight = CreateLabel(parent, hInst, m_font, L"Right:", S(40, dpi), S(142, dpi), S(70, dpi), S(20, dpi));
     m_volSldOutRight = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_AUTOTICKS,
-                                       115, 138, 215, 26, parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_RIGHT)), hInst, nullptr);
-    m_volValOutRight = CreateLabel(parent, hInst, m_font, L"100%", 338, 142, 48, 20, IDC_VOL_VAL_OUT_RIGHT);
+                                       S(115, dpi), S(138, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_RIGHT)), hInst, nullptr);
+    m_volValOutRight = CreateLabel(parent, hInst, m_font, L"100%", S(296, dpi), S(142, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_OUT_RIGHT);
 
-    m_volGroupIn = CreateGroup(parent, hInst, m_boldFont, L"Input: Line (USB Capture)", 24, 202, 444, 88, IDC_VOL_GROUP_IN);
-    m_volLblInMaster = CreateLabel(parent, hInst, m_font, L"Master:", 40, 234, 70, 20);
+    m_volGroupIn = CreateGroup(parent, hInst, m_boldFont, L"Input: Line (USB Capture)", S(24, dpi), S(202, dpi), S(444, dpi), S(88, dpi), IDC_VOL_GROUP_IN);
+    m_volLblInMaster = CreateLabel(parent, hInst, m_font, L"Master:", S(40, dpi), S(234, dpi), S(70, dpi), S(20, dpi));
     m_volSldInMaster = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_AUTOTICKS,
-                                       115, 230, 215, 26, parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_IN_MASTER)), hInst, nullptr);
-    m_volValInMaster = CreateLabel(parent, hInst, m_font, L"100%", 338, 234, 48, 20, IDC_VOL_VAL_IN_MASTER);
+                                       S(115, dpi), S(230, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_IN_MASTER)), hInst, nullptr);
+    m_volValInMaster = CreateLabel(parent, hInst, m_font, L"100% (0.0 dB)", S(296, dpi), S(234, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_IN_MASTER);
     m_volChkInMute = CreateWindowExW(0, L"BUTTON", L"Mute", WS_CHILD | BS_AUTOCHECKBOX,
-                                     394, 232, 62, 22, parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_CHK_IN_MUTE)), hInst, nullptr);
+                                     S(394, dpi), S(232, dpi), S(62, dpi), S(22, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_CHK_IN_MUTE)), hInst, nullptr);
     SendMessageW(m_volChkInMute, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
 
     HWND sliders[] = { m_volSldOutMaster, m_volSldOutLeft, m_volSldOutRight, m_volSldInMaster };
@@ -318,37 +348,37 @@ void DsOrcaPanelUi::CreateTabPageControls(HWND parent, HINSTANCE hInst)
     }
 
     // --- Tab 3: Info ---
-    m_infoGroup = CreateGroup(parent, hInst, m_boldFont, L"Device Info", 24, 46, 444, 246, IDC_INFO_GROUP);
+    m_infoGroup = CreateGroup(parent, hInst, m_boldFont, L"Device Info", S(24, dpi), S(46, dpi), S(444, dpi), S(246, dpi), IDC_INFO_GROUP);
     m_infoList = CreateWindowExW(
         WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
         WS_CHILD | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER,
-        36, 70, 420, 208,
+        S(36, dpi), S(70, dpi), S(420, dpi), S(208, dpi),
         parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_INFO_LIST)), hInst, nullptr);
     SendMessageW(m_infoList, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
     InitInfoListView();
 
     // --- Tab 4: About ---
-    m_abtGroup = CreateGroup(parent, hInst, m_boldFont, L"Driver Info", 24, 46, 444, 246, IDC_ABT_GROUP_DRIVER);
-    m_abtValVer = CreateLabel(parent, hInst, m_boldFont, L"DS-ORCA MK3 USB Audio Driver — Version 1.1.0", 40, 74, 410, 22, IDC_ABT_VAL_VERSION);
-    m_abtValBuild = CreateLabel(parent, hInst, m_font, L"Release Build — Windows 8.1 / 10 / 11 (x64)", 40, 98, 410, 20, IDC_ABT_VAL_BUILD);
-    m_abtValLicense = CreateLabel(parent, hInst, m_font, L"Open Source Software — Licensed under the MIT License.", 40, 124, 410, 20, IDC_ABT_VAL_LICENSE);
+    m_abtGroup = CreateGroup(parent, hInst, m_boldFont, L"Driver Info", S(24, dpi), S(46, dpi), S(444, dpi), S(246, dpi), IDC_ABT_GROUP_DRIVER);
+    m_abtValVer = CreateLabel(parent, hInst, m_boldFont, L"DS-ORCA MK3 USB Audio Driver \x2014 Version 1.1.0", S(40, dpi), S(74, dpi), S(410, dpi), S(22, dpi), IDC_ABT_VAL_VERSION);
+    m_abtValBuild = CreateLabel(parent, hInst, m_font, L"Release Build \x2014 Windows 8.1 / 10 / 11 (x64)", S(40, dpi), S(98, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_BUILD);
+    m_abtValLicense = CreateLabel(parent, hInst, m_font, L"Open Source Software \x2014 Licensed under the MIT License.", S(40, dpi), S(124, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_LICENSE);
     m_abtLinkGithub = CreateWindowExW(
         0, WC_LINK,
         L"Source & Releases: <a href=\"https://github.com/momochisoundpost/ds-orca-mk3-driver\">https://github.com/momochisoundpost/ds-orca-mk3-driver</a>",
         WS_CHILD,
-        40, 150, 410, 24,
+        S(40, dpi), S(150, dpi), S(410, dpi), S(24, dpi),
         parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_ABT_LINK_GITHUB)), hInst, nullptr);
     SendMessageW(m_abtLinkGithub, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
 
     m_abtAsioBadge = CreateWindowExW(
         0, L"STATIC", L"",
         WS_CHILD | SS_OWNERDRAW,
-        40, 186, 164, 46,
+        S(40, dpi), S(186, dpi), S(164, dpi), S(46, dpi),
         parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_ABT_ASIO_BADGE)), hInst, nullptr);
     m_abtValTrademark = CreateLabel(
         parent, hInst, m_font,
         L"ASIO is a registered trademark of Steinberg Media Technologies GmbH",
-        40, 242, 410, 32, IDC_ABT_VAL_TRADEMARK);
+        S(40, dpi), S(242, dpi), S(410, dpi), S(32, dpi), IDC_ABT_VAL_TRADEMARK);
 }
 
 void DsOrcaPanelUi::PopulateBufferCombo()
@@ -368,13 +398,14 @@ void DsOrcaPanelUi::InitInfoListView()
 {
     ListView_SetExtendedListViewStyle(m_infoList, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
 
+    int dpi = GetSystemDpi();
     LVCOLUMNW col = {};
     col.mask = LVCF_TEXT | LVCF_WIDTH;
-    col.cx = 150;
+    col.cx = S(150, dpi);
     col.pszText = const_cast<LPWSTR>(L"Property");
     ListView_InsertColumn(m_infoList, 0, &col);
 
-    col.cx = 264;
+    col.cx = S(264, dpi);
     col.pszText = const_cast<LPWSTR>(L"Value");
     ListView_InsertColumn(m_infoList, 1, &col);
 
@@ -524,7 +555,7 @@ void DsOrcaPanelUi::UpdateSnapshot(const DsOrcaPanelSnapshot& snap)
 void DsOrcaPanelUi::UpdateVolume(const DsOrcaVolumeState& vol)
 {
     m_updatingUi = true;
-    wchar_t pct[16] = {};
+    wchar_t pct[32] = {};
 
     EnableWindow(m_volSldOutMaster, vol.renderAvailable ? TRUE : FALSE);
     EnableWindow(m_volSldOutLeft, vol.renderAvailable ? TRUE : FALSE);
@@ -537,7 +568,7 @@ void DsOrcaPanelUi::UpdateVolume(const DsOrcaVolumeState& vol)
     SendMessageW(m_volSldOutMaster, TBM_SETPOS, TRUE, mOut);
     SendMessageW(m_volSldOutLeft, TBM_SETPOS, TRUE, lOut);
     SendMessageW(m_volSldOutRight, TBM_SETPOS, TRUE, rOut);
-    swprintf_s(pct, L"%d%%", mOut);
+    swprintf_s(pct, L"%d%% (%.1f dB)", mOut, static_cast<double>(vol.renderMasterDb));
     SetTextIfChanged(m_volValOutMaster, pct);
     swprintf_s(pct, L"%d%%", lOut);
     SetTextIfChanged(m_volValOutLeft, pct);
@@ -549,7 +580,7 @@ void DsOrcaPanelUi::UpdateVolume(const DsOrcaVolumeState& vol)
     EnableWindow(m_volChkInMute, vol.captureAvailable ? TRUE : FALSE);
     int mIn = static_cast<int>(vol.captureMaster * 100.0f + 0.5f);
     SendMessageW(m_volSldInMaster, TBM_SETPOS, TRUE, mIn);
-    swprintf_s(pct, L"%d%%", mIn);
+    swprintf_s(pct, L"%d%% (%.1f dB)", mIn, static_cast<double>(vol.captureMasterDb));
     SetTextIfChanged(m_volValInMaster, pct);
     SendMessageW(m_volChkInMute, BM_SETCHECK, vol.captureMute ? BST_CHECKED : BST_UNCHECKED, 0);
 
@@ -669,16 +700,17 @@ bool DsOrcaPanelUi::HandleDrawItem(const DRAWITEMSTRUCT* dis)
     SetTextColor(hdc, RGB(241, 245, 249));
     HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, m_boldFont));
 
+    int dpi = GetSystemDpi();
     RECT rcTop = rc;
-    rcTop.top += 5;
-    rcTop.bottom = rc.top + 24;
+    rcTop.top += S(5, dpi);
+    rcTop.bottom = rc.top + S(24, dpi);
     DrawTextW(hdc, L"< ASIO >", -1, &rcTop, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
 
     SelectObject(hdc, m_font);
     SetTextColor(hdc, RGB(147, 197, 253));
     RECT rcBot = rc;
-    rcBot.top = rc.top + 24;
-    rcBot.bottom -= 4;
+    rcBot.top = rc.top + S(24, dpi);
+    rcBot.bottom -= S(4, dpi);
     DrawTextW(hdc, L"COMPATIBLE", -1, &rcBot, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
 
     SelectObject(hdc, oldFont);
