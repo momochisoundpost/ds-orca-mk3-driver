@@ -26,4 +26,10 @@ struct DsOrcaControlPanelContext {
 bool DsOrcaIsValidBufferSamples(uint32_t samples);
 uint32_t DsOrcaLoadBufferSamplesFromRegistry();
 bool DsOrcaSaveBufferSamplesToRegistry(uint32_t samples);
+void DsOrcaSaveBufferSizeWithoutNotify(uint32_t samples);
+bool DsOrcaLoadSafeModeFromRegistry();
+bool DsOrcaSaveSafeModeToRegistry(bool safeMode);
+uint32_t DsOrcaLoadConfigGeneration();
+void DsOrcaNotifyExternalConfigChanged();
+bool DsOrcaResolveInstalledPanelPath(wchar_t* outBuf, size_t cch);
 INT_PTR DsOrcaShowControlPanel(HMODULE hModule, HWND hwndParent, DsOrcaControlPanelContext* ctx);

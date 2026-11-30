@@ -1,6 +1,7 @@
 #include "asio/control_panel.h"
 #include "asio/resource.h"
 #include "shared/dsorca_ioctl.h"
+#include "shared/dsorca_panel_ipc.h"
 
 #include <cstdio>
 #include <cwchar>
@@ -265,6 +266,123 @@ bool DsOrcaSaveBufferSamplesToRegistry(uint32_t samples) {
         sizeof(val));
     RegCloseKey(hKey);
     return (rc == ERROR_SUCCESS);
+}
+
+void DsOrcaSaveBufferSizeWithoutNotify(uint32_t samples) {
+    (void)DsOrcaSaveBufferSamplesToRegistry(samples);
+}
+
+bool DsOrcaLoadSafeModeFromRegistry() {
+    HKEY hKey = nullptr;
+    LONG rc = RegOpenKeyExW(HKEY_CURRENT_USER, DSORCA_ASIO_REG_PATH, 0, KEY_READ, &hKey);
+    if (rc != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD val = 0;
+    DWORD type = 0;
+    DWORD cb = sizeof(val);
+    rc = RegQueryValueExW(hKey, DSORCA_ASIO_VAL_SAFE_MODE, nullptr, &type, reinterpret_cast<BYTE*>(&val), &cb);
+    RegCloseKey(hKey);
+    return (rc == ERROR_SUCCESS && type == REG_DWORD && cb == sizeof(val) && val != 0);
+}
+
+bool DsOrcaSaveSafeModeToRegistry(bool safeMode) {
+    HKEY hKey = nullptr;
+    LONG rc = RegCreateKeyExW(
+        HKEY_CURRENT_USER,
+        DSORCA_ASIO_REG_PATH,
+        0,
+        nullptr,
+        0,
+        KEY_SET_VALUE,
+        nullptr,
+        &hKey,
+        nullptr);
+    if (rc != ERROR_SUCCESS) {
+        return false;
+    }
+    DWORD val = safeMode ? 1u : 0u;
+    rc = RegSetValueExW(hKey, DSORCA_ASIO_VAL_SAFE_MODE, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&val), sizeof(val));
+    RegCloseKey(hKey);
+    return (rc == ERROR_SUCCESS);
+}
+
+uint32_t DsOrcaLoadConfigGeneration() {
+    HKEY hKey = nullptr;
+    LONG rc = RegOpenKeyExW(HKEY_CURRENT_USER, DSORCA_ASIO_REG_PATH, 0, KEY_READ, &hKey);
+    if (rc != ERROR_SUCCESS) {
+        return 0u;
+    }
+    DWORD val = 0;
+    DWORD type = 0;
+    DWORD cb = sizeof(val);
+    rc = RegQueryValueExW(hKey, DSORCA_ASIO_VAL_CONFIG_GEN, nullptr, &type, reinterpret_cast<BYTE*>(&val), &cb);
+    RegCloseKey(hKey);
+    if (rc == ERROR_SUCCESS && type == REG_DWORD && cb == sizeof(val)) {
+        return static_cast<uint32_t>(val);
+    }
+    return 0u;
+}
+
+void DsOrcaNotifyExternalConfigChanged() {
+    uint32_t nextGen = DsOrcaLoadConfigGeneration() + 1u;
+    HKEY hKey = nullptr;
+    if (RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            DSORCA_ASIO_REG_PATH,
+            0,
+            nullptr,
+            0,
+            KEY_SET_VALUE,
+            nullptr,
+            &hKey,
+            nullptr) == ERROR_SUCCESS) {
+        DWORD val = static_cast<DWORD>(nextGen);
+        RegSetValueExW(hKey, DSORCA_ASIO_VAL_CONFIG_GEN, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&val), sizeof(val));
+        RegCloseKey(hKey);
+    }
+
+    HANDLE hEvt = OpenEventW(EVENT_MODIFY_STATE, FALSE, DSORCA_CONFIG_CHANGED_EVENT);
+    if (hEvt != nullptr) {
+        SetEvent(hEvt);
+        CloseHandle(hEvt);
+    }
+}
+
+bool DsOrcaResolveInstalledPanelPath(wchar_t* outBuf, size_t cch) {
+    if (!outBuf || cch == 0) {
+        return false;
+    }
+    outBuf[0] = L'\0';
+
+    HKEY hKey = nullptr;
+    LONG rc = RegOpenKeyExW(
+        HKEY_LOCAL_MACHINE,
+        DSORCA_PANEL_REG_PATH,
+        0,
+        KEY_READ | KEY_WOW64_64KEY,
+        &hKey);
+    if (rc != ERROR_SUCCESS) {
+        return false;
+    }
+
+    DWORD type = 0;
+    DWORD cb = static_cast<DWORD>(cch * sizeof(wchar_t));
+    rc = RegQueryValueExW(hKey, DSORCA_PANEL_REG_VALUE, nullptr, &type, reinterpret_cast<BYTE*>(outBuf), &cb);
+    RegCloseKey(hKey);
+
+    if (rc != ERROR_SUCCESS || type != REG_SZ) {
+        outBuf[0] = L'\0';
+        return false;
+    }
+    outBuf[cch - 1] = L'\0';
+
+    DWORD attrs = GetFileAttributesW(outBuf);
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        outBuf[0] = L'\0';
+        return false;
+    }
+    return true;
 }
 
 INT_PTR DsOrcaShowControlPanel(HMODULE hModule, HWND hwndParent, DsOrcaControlPanelContext* ctx) {

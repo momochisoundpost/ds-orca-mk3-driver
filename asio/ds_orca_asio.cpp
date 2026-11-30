@@ -1,5 +1,6 @@
 #include <initguid.h>
 #include "shared/dsorca_ioctl.h"
+#include "shared/dsorca_panel_ipc.h"
 #include "asio/iasio_clean.h"
 #include "asio/control_panel.h"
 
@@ -233,6 +234,55 @@ public:
 
         m_deviceLost.store(false, std::memory_order_release);
         m_initialized.store(true, std::memory_order_release);
+
+        // Report host DAW executable name & PID to the kernel driver
+        {
+            wchar_t modPath[MAX_PATH] = {};
+            DWORD modLen = GetModuleFileNameW(nullptr, modPath, _countof(modPath));
+            const wchar_t* baseName = modPath;
+            if (modLen > 0) {
+                for (DWORD i = modLen; i > 0; --i) {
+                    if (modPath[i - 1] == L'\\' || modPath[i - 1] == L'/') {
+                        baseName = &modPath[i];
+                        break;
+                    }
+                }
+            }
+            DSORCA_ASIO_CLIENT_INFO_REQ clientInfo{};
+            clientInfo.client_pid = GetCurrentProcessId();
+            clientInfo.client_bits = (sizeof(void*) == 8) ? 64u : 32u;
+            wcsncpy_s(clientInfo.client_name, _countof(clientInfo.client_name), baseName, _TRUNCATE);
+            DWORD bytesRet = 0;
+            DeviceIoControl(
+                opened,
+                IOCTL_DSORCA_SET_ASIO_CLIENT_INFO,
+                &clientInfo,
+                sizeof(clientInfo),
+                nullptr,
+                0,
+                &bytesRet,
+                nullptr);
+        }
+
+        // Sync saved Safe Mode flag to kernel driver
+        {
+            DSORCA_SAFE_MODE_REQ safeReq{};
+            safeReq.safe_mode_enabled = DsOrcaLoadSafeModeFromRegistry() ? 1u : 0u;
+            DWORD bytesRet = 0;
+            DeviceIoControl(
+                opened,
+                IOCTL_DSORCA_SET_SAFE_MODE,
+                &safeReq,
+                sizeof(safeReq),
+                nullptr,
+                0,
+                &bytesRet,
+                nullptr);
+        }
+
+        m_configGeneration = DsOrcaLoadConfigGeneration();
+        StartConfigWatcherLocked();
+
         SetError("");
         LeaveCriticalSection(&m_cs);
         return ASIOTrue;
@@ -811,6 +861,7 @@ public:
         m_sharedHdr = reinterpret_cast<volatile DSORCA_SHARED_HEADER*>(sharedVirt);
         m_bufferSamples = static_cast<uint32_t>(bufferSize);
         m_buffersCreated.store(true, std::memory_order_release);
+        DsOrcaSaveBufferSizeWithoutNotify(m_bufferSamples);
 
         DSORCA_CAPS freshCaps{};
         if (QueryCapsLocked(&freshCaps)) {
@@ -883,6 +934,39 @@ public:
         cpCtx.selectedBufferSamples = m_preferredBufferSamples;
         LeaveCriticalSection(&m_cs);
 
+        HWND hPanel = FindWindowW(DSORCA_PANEL_WND_CLASS, nullptr);
+        if (hPanel != nullptr) {
+            UINT msg = RegisterWindowMessageW(DSORCA_WM_SHOW_PANEL_MSG);
+            if (msg != 0) {
+                PostMessageW(hPanel, msg, static_cast<WPARAM>(DSORCA_TAB_BUFFER), 0);
+            }
+            return ASE_OK;
+        }
+
+        wchar_t panelPath[MAX_PATH] = {};
+        if (DsOrcaResolveInstalledPanelPath(panelPath, _countof(panelPath))) {
+            wchar_t cmdLine[MAX_PATH + 32] = {};
+            swprintf_s(cmdLine, L"\"%s\" --tab buffer", panelPath);
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(
+                    panelPath,
+                    cmdLine,
+                    nullptr,
+                    nullptr,
+                    FALSE,
+                    0,
+                    nullptr,
+                    nullptr,
+                    &si,
+                    &pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                return ASE_OK;
+            }
+        }
+
         DsOrcaShowControlPanel(g_hModule, parent, &cpCtx);
         return ASE_OK;
     }
@@ -924,7 +1008,91 @@ private:
         CopyBoundedAscii(m_errorMessage, sizeof(m_errorMessage), msg);
     }
 
+    void StartConfigWatcherLocked() {
+        if (m_configWatcherThread != nullptr) {
+            return;
+        }
+        m_configWatcherStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (m_configWatcherStopEvent == nullptr) {
+            return;
+        }
+        m_configWatcherThread = CreateThread(
+            nullptr,
+            0,
+            &CDsOrcaAsio::ConfigWatcherThreadProc,
+            this,
+            0,
+            nullptr);
+        if (m_configWatcherThread == nullptr) {
+            CloseHandle(m_configWatcherStopEvent);
+            m_configWatcherStopEvent = nullptr;
+        }
+    }
+
+    void StopConfigWatcherLocked() {
+        HANDLE hThread = m_configWatcherThread;
+        HANDLE hStop = m_configWatcherStopEvent;
+        m_configWatcherThread = nullptr;
+        m_configWatcherStopEvent = nullptr;
+
+        if (hStop != nullptr) {
+            SetEvent(hStop);
+        }
+        if (hThread != nullptr) {
+            LeaveCriticalSection(&m_cs);
+            WaitForSingleObject(hThread, 2000);
+            EnterCriticalSection(&m_cs);
+            CloseHandle(hThread);
+        }
+        if (hStop != nullptr) {
+            CloseHandle(hStop);
+        }
+    }
+
+    static DWORD WINAPI ConfigWatcherThreadProc(LPVOID param) {
+        auto* self = reinterpret_cast<CDsOrcaAsio*>(param);
+        HANDLE hChanged = CreateEventW(nullptr, FALSE, FALSE, DSORCA_CONFIG_CHANGED_EVENT);
+        if (hChanged == nullptr) {
+            return 0;
+        }
+
+        HANDLE handles[2] = { self->m_configWatcherStopEvent, hChanged };
+        for (;;) {
+            DWORD wr = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+            if (wr == WAIT_OBJECT_0) {
+                break;
+            }
+            if (wr == WAIT_OBJECT_0 + 1) {
+                uint32_t newGen = DsOrcaLoadConfigGeneration();
+                ASIOCallbacks cb{};
+                bool changed = false;
+
+                EnterCriticalSection(&self->m_cs);
+                if (newGen != self->m_configGeneration) {
+                    self->m_configGeneration = newGen;
+                    cb = self->m_callbacks;
+                    changed = true;
+                }
+                LeaveCriticalSection(&self->m_cs);
+
+                if (changed && cb.asioMessage != nullptr) {
+                    cb.asioMessage(kAsioResetRequest, 0, nullptr, nullptr);
+                }
+            } else {
+                break;
+            }
+        }
+
+        CloseHandle(hChanged);
+        return 0;
+    }
+
+    uint32_t m_configGeneration = 0u;
+    HANDLE m_configWatcherThread = nullptr;
+    HANDLE m_configWatcherStopEvent = nullptr;
+
     void TeardownConnectionLocked() {
+        StopConfigWatcherLocked();
         m_sharedHdr = nullptr;
         m_buffersCreated.store(false, std::memory_order_release);
         m_running.store(false, std::memory_order_release);

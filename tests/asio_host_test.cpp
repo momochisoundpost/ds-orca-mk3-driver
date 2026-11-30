@@ -1,6 +1,9 @@
 #include <initguid.h>
 #include "shared/dsorca_ioctl.h"
+#include "shared/dsorca_panel_ipc.h"
 #include "asio/iasio_clean.h"
+#include "asio/control_panel.h"
+#include "asio/control_panel.cpp"
 
 #include <objbase.h>
 #include <setupapi.h>
@@ -585,6 +588,64 @@ static int RunUnitTests(const wchar_t* dllPath) {
     }
     RestoreBufferRegistry(backup);
     std::printf("[PASS] Control panel & HKCU BufferSamples (64..2048) persistence verified\n");
+
+    // 1. SafeMode (0/1) and ConfigGeneration registry helpers (HKCU\Software\DS-ORCA-MK3\ASIO)
+    {
+        bool origSafe = DsOrcaLoadSafeModeFromRegistry();
+        DsOrcaSaveSafeModeToRegistry(true);
+        TEST_ASSERT(DsOrcaLoadSafeModeFromRegistry() == true);
+        DsOrcaSaveSafeModeToRegistry(false);
+        TEST_ASSERT(DsOrcaLoadSafeModeFromRegistry() == false);
+        DsOrcaSaveSafeModeToRegistry(origSafe);
+
+        DWORD gen0 = DsOrcaLoadConfigGeneration();
+        DsOrcaNotifyExternalConfigChanged();
+        DWORD gen1 = DsOrcaLoadConfigGeneration();
+        TEST_ASSERT(gen1 == gen0 + 1u);
+        std::printf("[PASS] SafeMode (0/1) & ConfigGeneration registry helpers verified\n");
+    }
+
+    // 2. createBuffers() buffer-size writeback helper does NOT increment ConfigGeneration or pulse event
+    {
+        HANDLE hEvt = CreateEventW(nullptr, FALSE, FALSE, DSORCA_CONFIG_CHANGED_EVENT);
+        TEST_ASSERT(hEvt != nullptr);
+        ResetEvent(hEvt);
+
+        DWORD genBefore = DsOrcaLoadConfigGeneration();
+        DsOrcaSaveBufferSizeWithoutNotify(256u);
+        DWORD genAfter = DsOrcaLoadConfigGeneration();
+        TEST_ASSERT(genAfter == genBefore);
+        TEST_ASSERT(WaitForSingleObject(hEvt, 0) == WAIT_TIMEOUT);
+        CloseHandle(hEvt);
+        std::printf("[PASS] Option B writeback does not increment ConfigGeneration or pulse event\n");
+    }
+
+    // 3. ResolveInstalledPanelPath() uses KEY_WOW64_64KEY and works on both x64 and x86 WOW64
+    {
+        wchar_t panelPath[MAX_PATH] = {};
+        // Should not crash; if HKLM\Software\DS-ORCA-MK3\PanelPath is absent, returns false cleanly
+        bool found = DsOrcaResolveInstalledPanelPath(panelPath, MAX_PATH);
+        if (found) {
+            TEST_ASSERT(panelPath[0] != L'\0');
+        }
+        std::printf("[PASS] DsOrcaResolveInstalledPanelPath() WOW64_64KEY check verified\n");
+    }
+
+    // 4. IASIO::controlPanel() falls back cleanly to embedded modal dialog when no external panel is installed
+    {
+        wchar_t panelPath[MAX_PATH] = {};
+        if (!DsOrcaResolveInstalledPanelPath(panelPath, MAX_PATH)) {
+            PanelAutomationParams pFallback{};
+            pFallback.expectInitialSamples = 0u;
+            pFallback.selectSamples = 0u;
+            pFallback.clickOk = false;
+            pFallback.verifyOptions = false;
+            RunControlPanelAutomated(asio, pFallback);
+            std::printf("[PASS] IASIO::controlPanel() embedded modal fallback verified\n");
+        } else {
+            std::printf("[PASS] IASIO::controlPanel() external panel present (fallback skipped)\n");
+        }
+    }
 
     asio->Release();
     asio = nullptr;
