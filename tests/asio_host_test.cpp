@@ -501,12 +501,61 @@ static int RunUnitTests(const wchar_t* dllPath) {
         TEST_ASSERT(asio->getChannelInfo(&chInfo) == ASE_NotPresent);
         TEST_ASSERT(asio->start() == ASE_NotPresent);
         TEST_ASSERT(asio->stop() == ASE_NotPresent);
+        TEST_ASSERT(asio->start() == ASE_NotPresent);
+        TEST_ASSERT(asio->stop() == ASE_NotPresent);
         TEST_ASSERT(asio->disposeBuffers() == ASE_NotPresent);
+        ASIOSamples sPos{};
+        ASIOTimeStamp tStamp{};
+        TEST_ASSERT(asio->getSamplePosition(&sPos, &tStamp) == ASE_NotPresent);
         TEST_ASSERT(asio->outputReady() == ASE_NotPresent);
         TEST_ASSERT(asio->future(999999L, nullptr) != ASE_OK);
-        std::printf("[PASS] Offline no-device init(NULL) graceful failure (%s)\n", errMsg);
+        std::printf("[PASS] Offline no-device init(NULL) & repeated start/stop failure (%s)\n", errMsg);
     } else {
         std::printf("[INFO] Hardware detected during --unit; skipping offline-only failure check\n");
+    }
+
+    // Verify controlPanel() does not block concurrent outputReady() / getSamplePosition()
+    {
+        struct PanelRtProbeParams {
+            IASIO* asio = nullptr;
+            std::atomic<bool> stop{ false };
+            std::atomic<uint32_t> iterations{ 0 };
+        } rtProbe;
+        rtProbe.asio = asio;
+
+        HANDLE probeThread = CreateThread(
+            nullptr,
+            0,
+            [](LPVOID ctx) -> DWORD {
+                auto* p = reinterpret_cast<PanelRtProbeParams*>(ctx);
+                while (!p->stop.load(std::memory_order_acquire)) {
+                    (void)p->asio->outputReady();
+                    ASIOSamples sPos{};
+                    ASIOTimeStamp tStamp{};
+                    (void)p->asio->getSamplePosition(&sPos, &tStamp);
+                    p->iterations.fetch_add(1u, std::memory_order_relaxed);
+                    Sleep(0);
+                }
+                return 0;
+            },
+            &rtProbe,
+            0,
+            nullptr);
+        TEST_ASSERT(probeThread != nullptr);
+
+        PanelAutomationParams pRt{};
+        pRt.expectInitialSamples = 0u;
+        pRt.selectSamples = 0u;
+        pRt.clickOk = false;
+        pRt.verifyOptions = false;
+        RunControlPanelAutomated(asio, pRt);
+
+        rtProbe.stop.store(true, std::memory_order_release);
+        TEST_ASSERT(WaitForSingleObject(probeThread, 5000) == WAIT_OBJECT_0);
+        CloseHandle(probeThread);
+        TEST_ASSERT(rtProbe.iterations.load() > 0u);
+        std::printf("[PASS] Concurrent controlPanel() + outputReady()/getSamplePosition() (%lu iterations)\n",
+            static_cast<unsigned long>(rtProbe.iterations.load()));
     }
 
     // Verify controlPanel() dialog & HKCU\Software\DS-ORCA-MK3\ASIO BufferSamples validation
@@ -830,6 +879,23 @@ static int RunLiveTests(const wchar_t* dllPath, DWORD holdMs, double requestedRa
         RestoreBufferRegistry(backup);
         std::printf("[PASS] Live controlPanel() buffer change -> kAsioResetRequest verified\n");
     }
+
+    TEST_ASSERT(asio->stop() == ASE_OK);
+
+    // Verify repeated start() -> stop() -> start() without disposeBuffers()
+    g_live.callbackCount.store(0);
+    g_live.monotonicOk.store(true);
+    g_live.lastSamplePos = 0;
+    g_live.lastSysTime = 0;
+    ResetEvent(g_live.fiftyDoneEvent);
+
+    TEST_ASSERT(asio->start() == ASE_OK);
+    DWORD restartWaitRc = WaitForSingleObject(g_live.fiftyDoneEvent, 5000);
+    TEST_ASSERT(restartWaitRc == WAIT_OBJECT_0);
+    TEST_ASSERT(g_live.callbackCount.load() >= 50);
+    TEST_ASSERT(g_live.monotonicOk.load());
+    std::printf("[PASS] stop() -> start() restart without disposeBuffers() (%ld monotonic callbacks)\n",
+        g_live.callbackCount.load());
 
     TEST_ASSERT(asio->stop() == ASE_OK);
     TEST_ASSERT(asio->disposeBuffers() == ASE_OK);

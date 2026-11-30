@@ -115,6 +115,7 @@ public:
     CDsOrcaAsio()
         : m_refCount(1)
         , m_hDevice(INVALID_HANDLE_VALUE)
+        , m_activeIoRefs(0)
         , m_sysHandle(nullptr)
         , m_initialized(false)
         , m_buffersCreated(false)
@@ -179,7 +180,8 @@ public:
         EnterCriticalSection(&m_cs);
         m_sysHandle = reinterpret_cast<HWND>(sysHandle);
 
-        if (m_initialized && m_hDevice != INVALID_HANDLE_VALUE) {
+        if (m_initialized.load(std::memory_order_acquire) &&
+            m_hDevice.load(std::memory_order_acquire) != INVALID_HANDLE_VALUE) {
             DSORCA_STATUS st{};
             if (QueryStatusLocked(&st) && st.connected != 0u) {
                 LeaveCriticalSection(&m_cs);
@@ -193,12 +195,11 @@ public:
             LeaveCriticalSection(&m_cs);
             return ASIOFalse;
         }
-        m_hDevice = opened;
+        m_hDevice.store(opened, std::memory_order_release);
 
         if (!QueryCapsLocked(&m_caps)) {
             SetError("Failed to query DS-ORCA MK3 ASIO capabilities.");
-            CloseHandle(m_hDevice);
-            m_hDevice = INVALID_HANDLE_VALUE;
+            CloseHandle(m_hDevice.exchange(INVALID_HANDLE_VALUE, std::memory_order_acq_rel));
             LeaveCriticalSection(&m_cs);
             return ASIOFalse;
         }
@@ -207,8 +208,7 @@ public:
             m_caps.output_channels < DSORCA_NUM_OUT_CHANNELS ||
             m_caps.num_sample_rates == 0u) {
             SetError("Invalid DS-ORCA MK3 capabilities reported by driver.");
-            CloseHandle(m_hDevice);
-            m_hDevice = INVALID_HANDLE_VALUE;
+            CloseHandle(m_hDevice.exchange(INVALID_HANDLE_VALUE, std::memory_order_acq_rel));
             LeaveCriticalSection(&m_cs);
             return ASIOFalse;
         }
@@ -216,8 +216,7 @@ public:
         DSORCA_STATUS st{};
         if (!QueryStatusLocked(&st) || st.connected == 0u) {
             SetError("DS-ORCA MK3 device is not connected.");
-            CloseHandle(m_hDevice);
-            m_hDevice = INVALID_HANDLE_VALUE;
+            CloseHandle(m_hDevice.exchange(INVALID_HANDLE_VALUE, std::memory_order_acq_rel));
             LeaveCriticalSection(&m_cs);
             return ASIOFalse;
         }
@@ -232,8 +231,8 @@ public:
             ? static_cast<double>(st.sample_rate)
             : static_cast<double>(m_caps.sample_rates[0]);
 
-        m_deviceLost = false;
-        m_initialized = true;
+        m_deviceLost.store(false, std::memory_order_release);
+        m_initialized.store(true, std::memory_order_release);
         SetError("");
         LeaveCriticalSection(&m_cs);
         return ASIOTrue;
@@ -254,40 +253,33 @@ public:
     }
 
     ASIOError start() override {
-        HANDLE threadToJoin = nullptr;
         EnterCriticalSection(&m_cs);
 
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE || m_deviceLost) {
+        HANDLE hDev = m_hDevice.load(std::memory_order_acquire);
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            hDev == INVALID_HANDLE_VALUE ||
+            m_deviceLost.load(std::memory_order_acquire)) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
-        if (!m_buffersCreated || !m_sharedHdr || !m_switchEvent || !m_stopEvent) {
+        if (!m_buffersCreated.load(std::memory_order_acquire) ||
+            !m_sharedHdr || !m_switchEvent || !m_stopEvent) {
             LeaveCriticalSection(&m_cs);
             return ASE_InvalidMode;
         }
-        if (m_running) {
+        if (m_running.load(std::memory_order_acquire)) {
             LeaveCriticalSection(&m_cs);
             return ASE_OK;
         }
 
         ResetEvent(m_stopEvent);
+        ResetEvent(m_switchEvent);
         m_stopRequested.store(false, std::memory_order_release);
-        m_deviceLost = false;
-
-        DWORD tid = 0;
-        HANDLE worker = CreateThread(nullptr, 0, WorkerThreadProc, this, 0, &tid);
-        if (!worker) {
-            SetError("Failed to create ASIO real-time worker thread.");
-            LeaveCriticalSection(&m_cs);
-            return ASE_HWMalfunction;
-        }
-
-        m_workerThread = worker;
-        m_workerThreadId = tid;
+        m_deviceLost.store(false, std::memory_order_release);
 
         DWORD bytes = 0;
         BOOL ok = DeviceIoControl(
-            m_hDevice,
+            hDev,
             IOCTL_DSORCA_START,
             nullptr,
             0,
@@ -297,27 +289,38 @@ public:
             nullptr);
         if (!ok) {
             DWORD err = GetLastError();
-            m_stopRequested.store(true, std::memory_order_release);
-            SetEvent(m_stopEvent);
-            threadToJoin = m_workerThread;
-            m_workerThread = nullptr;
-            m_workerThreadId = 0;
             bool disconnected = IsDisconnectError(err);
             if (disconnected) {
-                m_deviceLost = true;
+                m_deviceLost.store(true, std::memory_order_release);
                 SetError("DS-ORCA MK3 disconnected before start.");
             } else {
                 SetError("Failed to start DS-ORCA MK3 ASIO stream.");
             }
             LeaveCriticalSection(&m_cs);
-            if (threadToJoin) {
-                WaitForSingleObject(threadToJoin, 5000);
-                CloseHandle(threadToJoin);
-            }
             return disconnected ? ASE_NotPresent : ASE_HWMalfunction;
         }
 
-        m_running = true;
+        DWORD tid = 0;
+        HANDLE worker = CreateThread(nullptr, 0, WorkerThreadProc, this, 0, &tid);
+        if (!worker) {
+            DWORD stopBytes = 0;
+            (void)DeviceIoControl(
+                hDev,
+                IOCTL_DSORCA_STOP,
+                nullptr,
+                0,
+                nullptr,
+                0,
+                &stopBytes,
+                nullptr);
+            SetError("Failed to create ASIO real-time worker thread.");
+            LeaveCriticalSection(&m_cs);
+            return ASE_HWMalfunction;
+        }
+
+        m_workerThread = worker;
+        m_workerThreadId = tid;
+        m_running.store(true, std::memory_order_release);
         LeaveCriticalSection(&m_cs);
         return ASE_OK;
     }
@@ -327,15 +330,16 @@ public:
         DWORD threadId = 0;
 
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE) {
+        HANDLE hDev = m_hDevice.load(std::memory_order_acquire);
+        if (!m_initialized.load(std::memory_order_acquire) || hDev == INVALID_HANDLE_VALUE) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
 
-        if (m_running || m_workerThread != nullptr) {
+        if (m_running.load(std::memory_order_acquire) || m_workerThread != nullptr) {
             DWORD bytes = 0;
             (void)DeviceIoControl(
-                m_hDevice,
+                hDev,
                 IOCTL_DSORCA_STOP,
                 nullptr,
                 0,
@@ -352,7 +356,7 @@ public:
             threadId = m_workerThreadId;
             m_workerThread = nullptr;
             m_workerThreadId = 0;
-            m_running = false;
+            m_running.store(false, std::memory_order_release);
         }
         LeaveCriticalSection(&m_cs);
 
@@ -367,7 +371,8 @@ public:
 
     ASIOError getChannels(long* numInputChannels, long* numOutputChannels) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE) {
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -383,7 +388,9 @@ public:
 
     ASIOError getLatencies(long* inputLatency, long* outputLatency) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE || m_deviceLost) {
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE ||
+            m_deviceLost.load(std::memory_order_acquire)) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -396,7 +403,7 @@ public:
         if (!QueryCapsLocked(&freshCaps)) {
             DWORD err = GetLastError();
             if (IsDisconnectError(err)) {
-                m_deviceLost = true;
+                m_deviceLost.store(true, std::memory_order_release);
                 LeaveCriticalSection(&m_cs);
                 return ASE_NotPresent;
             }
@@ -404,7 +411,7 @@ public:
             m_caps = freshCaps;
         }
 
-        uint32_t activeBuf = m_buffersCreated
+        uint32_t activeBuf = m_buffersCreated.load(std::memory_order_acquire)
             ? m_bufferSamples
             : DsOrcaLoadBufferSamplesFromRegistry();
         *inputLatency = static_cast<long>(activeBuf + m_caps.input_latency_samples);
@@ -415,7 +422,8 @@ public:
 
     ASIOError getBufferSize(long* minSize, long* maxSize, long* preferredSize, long* granularity) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE) {
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -440,7 +448,8 @@ public:
 
     ASIOError canSampleRate(ASIOSampleRate sampleRate) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE) {
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -451,7 +460,9 @@ public:
 
     ASIOError getSampleRate(ASIOSampleRate* sampleRate) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE || m_deviceLost) {
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE ||
+            m_deviceLost.load(std::memory_order_acquire)) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -464,7 +475,7 @@ public:
         if (!QueryStatusLocked(&st)) {
             DWORD err = GetLastError();
             if (IsDisconnectError(err)) {
-                m_deviceLost = true;
+                m_deviceLost.store(true, std::memory_order_release);
                 LeaveCriticalSection(&m_cs);
                 return ASE_NotPresent;
             }
@@ -472,7 +483,7 @@ public:
             return ASE_HWMalfunction;
         }
         if (st.connected == 0u) {
-            m_deviceLost = true;
+            m_deviceLost.store(true, std::memory_order_release);
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -486,7 +497,10 @@ public:
 
     ASIOError setSampleRate(ASIOSampleRate sampleRate) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE || m_deviceLost) {
+        HANDLE hDev = m_hDevice.load(std::memory_order_acquire);
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            hDev == INVALID_HANDLE_VALUE ||
+            m_deviceLost.load(std::memory_order_acquire)) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -497,7 +511,7 @@ public:
 
         uint32_t targetRate = static_cast<uint32_t>(sampleRate + 0.5);
         uint32_t curRate = static_cast<uint32_t>(m_currentSampleRate + 0.5);
-        if (m_running) {
+        if (m_running.load(std::memory_order_acquire)) {
             LeaveCriticalSection(&m_cs);
             return (targetRate == curRate) ? ASE_OK : ASE_InvalidMode;
         }
@@ -506,7 +520,7 @@ public:
         req.sample_rate = targetRate;
         DWORD bytes = 0;
         BOOL ok = DeviceIoControl(
-            m_hDevice,
+            hDev,
             IOCTL_DSORCA_SET_SAMPLE_RATE,
             &req,
             sizeof(req),
@@ -517,7 +531,7 @@ public:
         if (!ok) {
             DWORD err = GetLastError();
             if (IsDisconnectError(err)) {
-                m_deviceLost = true;
+                m_deviceLost.store(true, std::memory_order_release);
                 SetError("DS-ORCA MK3 disconnected during sample rate change.");
                 LeaveCriticalSection(&m_cs);
                 return ASE_NotPresent;
@@ -542,7 +556,8 @@ public:
 
     ASIOError getClockSources(ASIOClockSource* clocks, long* numSources) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE) {
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -563,7 +578,8 @@ public:
 
     ASIOError setClockSource(long reference) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE) {
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -572,22 +588,28 @@ public:
     }
 
     ASIOError getSamplePosition(ASIOSamples* sPos, ASIOTimeStamp* tStamp) override {
-        EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE) {
-            LeaveCriticalSection(&m_cs);
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE) {
             return ASE_NotPresent;
         }
         if (!sPos || !tStamp) {
-            LeaveCriticalSection(&m_cs);
             return ASE_InvalidParameter;
         }
 
         uint64_t samplePos = 0ULL;
         uint64_t qpcTicks = 0ULL;
-        if (m_buffersCreated && m_sharedHdr != nullptr) {
+        EnterCriticalSection(&m_cs);
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE) {
+            LeaveCriticalSection(&m_cs);
+            return ASE_NotPresent;
+        }
+        if (m_buffersCreated.load(std::memory_order_acquire) && m_sharedHdr != nullptr) {
             samplePos = ReadVolatileU64TearFree(&m_sharedHdr->sample_position);
             qpcTicks = ReadVolatileU64TearFree(&m_sharedHdr->qpc_timestamp);
         }
+        LeaveCriticalSection(&m_cs);
+
         if (qpcTicks == 0ULL) {
             LARGE_INTEGER now{};
             QueryPerformanceCounter(&now);
@@ -596,13 +618,13 @@ public:
         uint64_t ns = QpcToNanoseconds(qpcTicks, m_qpcFreq);
         U64ToAsio64(samplePos, sPos);
         U64ToAsio64(ns, tStamp);
-        LeaveCriticalSection(&m_cs);
         return ASE_OK;
     }
 
     ASIOError getChannelInfo(ASIOChannelInfo* info) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE) {
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
@@ -611,19 +633,20 @@ public:
             return ASE_InvalidParameter;
         }
 
+        bool bufCreated = m_buffersCreated.load(std::memory_order_acquire);
         if (info->isInput != ASIOFalse) {
             if (info->channel >= static_cast<long>(m_caps.input_channels)) {
                 LeaveCriticalSection(&m_cs);
                 return ASE_InvalidParameter;
             }
-            info->isActive = (m_buffersCreated && m_inChannelActive[info->channel]) ? ASIOTrue : ASIOFalse;
+            info->isActive = (bufCreated && m_inChannelActive[info->channel]) ? ASIOTrue : ASIOFalse;
             std::snprintf(info->name, sizeof(info->name), "DS-ORCA In %ld", info->channel + 1L);
         } else {
             if (info->channel >= static_cast<long>(m_caps.output_channels)) {
                 LeaveCriticalSection(&m_cs);
                 return ASE_InvalidParameter;
             }
-            info->isActive = (m_buffersCreated && m_outChannelActive[info->channel]) ? ASIOTrue : ASIOFalse;
+            info->isActive = (bufCreated && m_outChannelActive[info->channel]) ? ASIOTrue : ASIOFalse;
             std::snprintf(info->name, sizeof(info->name), "DS-ORCA Out %ld", info->channel + 1L);
         }
         info->channelGroup = 0;
@@ -634,18 +657,30 @@ public:
 
     ASIOError createBuffers(ASIOBufferInfo* bufferInfos, long numChannels, long bufferSize, ASIOCallbacks* callbacks) override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE || m_deviceLost) {
+        if (!m_initialized.load(std::memory_order_acquire) ||
+            m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE ||
+            m_deviceLost.load(std::memory_order_acquire)) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
-        if (m_running) {
+        if (m_running.load(std::memory_order_acquire)) {
             LeaveCriticalSection(&m_cs);
             return ASE_InvalidMode;
         }
-        if (m_buffersCreated) {
+        if (m_buffersCreated.load(std::memory_order_acquire)) {
             LeaveCriticalSection(&m_cs);
             disposeBuffers();
             EnterCriticalSection(&m_cs);
+            if (!m_initialized.load(std::memory_order_acquire) ||
+                m_hDevice.load(std::memory_order_acquire) == INVALID_HANDLE_VALUE ||
+                m_deviceLost.load(std::memory_order_acquire)) {
+                LeaveCriticalSection(&m_cs);
+                return ASE_NotPresent;
+            }
+            if (m_running.load(std::memory_order_acquire)) {
+                LeaveCriticalSection(&m_cs);
+                return ASE_InvalidMode;
+            }
         }
 
         if (!bufferInfos || !callbacks || numChannels <= 0 ||
@@ -703,10 +738,11 @@ public:
         req.buffer_samples = static_cast<uint32_t>(bufferSize);
         req.flags = 0u;
 
+        HANDLE hDev = m_hDevice.load(std::memory_order_acquire);
         DSORCA_PREPARE_RESP resp{};
         DWORD bytes = 0;
         BOOL ok = DeviceIoControl(
-            m_hDevice,
+            hDev,
             IOCTL_DSORCA_PREPARE_BUFFERS,
             &req,
             sizeof(req),
@@ -721,12 +757,12 @@ public:
             DWORD err = ok ? ERROR_INVALID_DATA : GetLastError();
             if (ok) {
                 DWORD relBytes = 0;
-                (void)DeviceIoControl(m_hDevice, IOCTL_DSORCA_RELEASE_BUFFERS, nullptr, 0, nullptr, 0, &relBytes, nullptr);
+                (void)DeviceIoControl(hDev, IOCTL_DSORCA_RELEASE_BUFFERS, nullptr, 0, nullptr, 0, &relBytes, nullptr);
             }
             CloseHandle(switchEvt);
             CloseHandle(stopEvt);
             if (IsDisconnectError(err)) {
-                m_deviceLost = true;
+                m_deviceLost.store(true, std::memory_order_release);
                 SetError("DS-ORCA MK3 disconnected during buffer allocation.");
                 LeaveCriticalSection(&m_cs);
                 return ASE_NotPresent;
@@ -774,7 +810,7 @@ public:
         m_stopEvent = stopEvt;
         m_sharedHdr = reinterpret_cast<volatile DSORCA_SHARED_HEADER*>(sharedVirt);
         m_bufferSamples = static_cast<uint32_t>(bufferSize);
-        m_buffersCreated = true;
+        m_buffersCreated.store(true, std::memory_order_release);
 
         DSORCA_CAPS freshCaps{};
         if (QueryCapsLocked(&freshCaps)) {
@@ -787,11 +823,12 @@ public:
 
     ASIOError disposeBuffers() override {
         EnterCriticalSection(&m_cs);
-        if (!m_initialized || m_hDevice == INVALID_HANDLE_VALUE) {
+        HANDLE hDev = m_hDevice.load(std::memory_order_acquire);
+        if (!m_initialized.load(std::memory_order_acquire) || hDev == INVALID_HANDLE_VALUE) {
             LeaveCriticalSection(&m_cs);
             return ASE_NotPresent;
         }
-        bool needStop = (m_running || m_workerThread != nullptr);
+        bool needStop = (m_running.load(std::memory_order_acquire) || m_workerThread != nullptr);
         LeaveCriticalSection(&m_cs);
 
         if (needStop) {
@@ -799,10 +836,11 @@ public:
         }
 
         EnterCriticalSection(&m_cs);
-        if (m_hDevice != INVALID_HANDLE_VALUE && m_buffersCreated) {
+        hDev = m_hDevice.load(std::memory_order_acquire);
+        if (hDev != INVALID_HANDLE_VALUE && m_buffersCreated.load(std::memory_order_acquire)) {
             DWORD bytes = 0;
             (void)DeviceIoControl(
-                m_hDevice,
+                hDev,
                 IOCTL_DSORCA_RELEASE_BUFFERS,
                 nullptr,
                 0,
@@ -812,7 +850,7 @@ public:
                 nullptr);
         }
         m_sharedHdr = nullptr;
-        m_buffersCreated = false;
+        m_buffersCreated.store(false, std::memory_order_release);
         m_callbacks = ASIOCallbacks{};
         for (size_t c = 0; c < DSORCA_NUM_IN_CHANNELS; ++c) {
             m_inChannelActive[c] = false;
@@ -841,7 +879,7 @@ public:
         cpCtx.userCtx = this;
         cpCtx.queryStatus = &CDsOrcaAsio::PanelQueryStatusThunk;
         cpCtx.onApplied = &CDsOrcaAsio::PanelAppliedThunk;
-        cpCtx.initialized = m_initialized;
+        cpCtx.initialized = m_initialized.load(std::memory_order_acquire);
         cpCtx.selectedBufferSamples = m_preferredBufferSamples;
         LeaveCriticalSection(&m_cs);
 
@@ -851,11 +889,7 @@ public:
 
     ASIOError future(long selector, void* opt) override {
         UNREFERENCED_PARAMETER(opt);
-        EnterCriticalSection(&m_cs);
-        bool initOk = m_initialized;
-        LeaveCriticalSection(&m_cs);
-
-        if (!initOk) {
+        if (!m_initialized.load(std::memory_order_acquire)) {
             return ASE_NotPresent;
         }
 
@@ -869,9 +903,9 @@ public:
     }
 
     ASIOError outputReady() override {
-        EnterCriticalSection(&m_cs);
-        bool ok = (m_initialized && m_hDevice != INVALID_HANDLE_VALUE && !m_deviceLost);
-        LeaveCriticalSection(&m_cs);
+        const bool ok = m_initialized.load(std::memory_order_acquire) &&
+                        !m_deviceLost.load(std::memory_order_acquire) &&
+                        (m_hDevice.load(std::memory_order_acquire) != INVALID_HANDLE_VALUE);
         return ok ? ASE_OK : ASE_NotPresent;
     }
 
@@ -892,9 +926,9 @@ private:
 
     void TeardownConnectionLocked() {
         m_sharedHdr = nullptr;
-        m_buffersCreated = false;
-        m_running = false;
-        m_initialized = false;
+        m_buffersCreated.store(false, std::memory_order_release);
+        m_running.store(false, std::memory_order_release);
+        m_initialized.store(false, std::memory_order_release);
         if (m_switchEvent) {
             CloseHandle(m_switchEvent);
             m_switchEvent = nullptr;
@@ -903,9 +937,15 @@ private:
             CloseHandle(m_stopEvent);
             m_stopEvent = nullptr;
         }
-        if (m_hDevice != INVALID_HANDLE_VALUE) {
-            CloseHandle(m_hDevice);
-            m_hDevice = INVALID_HANDLE_VALUE;
+        HANDLE hToClose = m_hDevice.exchange(INVALID_HANDLE_VALUE, std::memory_order_acq_rel);
+        if (hToClose != INVALID_HANDLE_VALUE) {
+            if (m_activeIoRefs.load(std::memory_order_acquire) > 0) {
+                CancelIoEx(hToClose, nullptr);
+                while (m_activeIoRefs.load(std::memory_order_acquire) > 0) {
+                    Sleep(1);
+                }
+            }
+            CloseHandle(hToClose);
         }
     }
 
@@ -980,13 +1020,13 @@ private:
         return opened;
     }
 
-    bool QueryCapsLocked(DSORCA_CAPS* outCaps) {
-        if (m_hDevice == INVALID_HANDLE_VALUE || !outCaps) {
+    static bool QueryCapsHandle(HANDLE hDevice, DSORCA_CAPS* outCaps) {
+        if (hDevice == INVALID_HANDLE_VALUE || !outCaps) {
             return false;
         }
         DWORD bytes = 0;
         BOOL ok = DeviceIoControl(
-            m_hDevice,
+            hDevice,
             IOCTL_DSORCA_GET_CAPS,
             nullptr,
             0,
@@ -997,13 +1037,13 @@ private:
         return (ok && bytes >= sizeof(*outCaps));
     }
 
-    bool QueryStatusLocked(DSORCA_STATUS* outStatus) {
-        if (m_hDevice == INVALID_HANDLE_VALUE || !outStatus) {
+    static bool QueryStatusHandle(HANDLE hDevice, DSORCA_STATUS* outStatus) {
+        if (hDevice == INVALID_HANDLE_VALUE || !outStatus) {
             return false;
         }
         DWORD bytes = 0;
         BOOL ok = DeviceIoControl(
-            m_hDevice,
+            hDevice,
             IOCTL_DSORCA_GET_STATUS,
             nullptr,
             0,
@@ -1012,6 +1052,40 @@ private:
             &bytes,
             nullptr);
         return (ok && bytes >= sizeof(*outStatus));
+    }
+
+    bool QueryCapsLocked(DSORCA_CAPS* outCaps) {
+        return QueryCapsHandle(m_hDevice.load(std::memory_order_acquire), outCaps);
+    }
+
+    bool QueryStatusLocked(DSORCA_STATUS* outStatus) {
+        return QueryStatusHandle(m_hDevice.load(std::memory_order_acquire), outStatus);
+    }
+
+    bool AcquireDeviceHandle(
+        HANDLE& outHandle,
+        double& outCurRate,
+        uint32_t& outInLat,
+        uint32_t& outOutLat
+        ) {
+        outHandle = INVALID_HANDLE_VALUE;
+        EnterCriticalSection(&m_cs);
+        HANDLE h = m_hDevice.load(std::memory_order_acquire);
+        if (!m_initialized.load(std::memory_order_acquire) || h == INVALID_HANDLE_VALUE) {
+            LeaveCriticalSection(&m_cs);
+            return false;
+        }
+        m_activeIoRefs.fetch_add(1, std::memory_order_acq_rel);
+        outHandle = h;
+        outCurRate = m_currentSampleRate;
+        outInLat = m_caps.input_latency_samples;
+        outOutLat = m_caps.output_latency_samples;
+        LeaveCriticalSection(&m_cs);
+        return true;
+    }
+
+    void ReleaseDeviceHandle() {
+        m_activeIoRefs.fetch_sub(1, std::memory_order_acq_rel);
     }
 
     bool IsRateSupportedLocked(ASIOSampleRate sampleRate) const {
@@ -1030,26 +1104,33 @@ private:
         }
         *outStatus = DsOrcaPanelStatus{};
 
-        EnterCriticalSection(&self->m_cs);
-        if (self->m_initialized && self->m_hDevice != INVALID_HANDLE_VALUE) {
-            DSORCA_STATUS st{};
-            if (self->QueryStatusLocked(&st) && st.connected != 0u) {
-                outStatus->connected = true;
-                outStatus->streaming = (st.streaming != 0u);
-                outStatus->sampleRate = (st.sample_rate > 0u)
-                    ? st.sample_rate
-                    : static_cast<uint32_t>(self->m_currentSampleRate + 0.5);
-                outStatus->xrunCount = st.xrun_count;
-
-                DSORCA_CAPS caps{};
-                if (self->QueryCapsLocked(&caps)) {
-                    self->m_caps = caps;
-                }
-                outStatus->hwInLatencySamples = self->m_caps.input_latency_samples;
-                outStatus->hwOutLatencySamples = self->m_caps.output_latency_samples;
-            }
+        HANDLE hDev = INVALID_HANDLE_VALUE;
+        double fallbackRate = 48000.0;
+        uint32_t inLat = 0u;
+        uint32_t outLat = 0u;
+        if (!self->AcquireDeviceHandle(hDev, fallbackRate, inLat, outLat)) {
+            return;
         }
-        LeaveCriticalSection(&self->m_cs);
+
+        DSORCA_STATUS st{};
+        if (QueryStatusHandle(hDev, &st) && st.connected != 0u) {
+            outStatus->connected = true;
+            outStatus->streaming = (st.streaming != 0u);
+            outStatus->sampleRate = (st.sample_rate > 0u)
+                ? st.sample_rate
+                : static_cast<uint32_t>(fallbackRate + 0.5);
+            outStatus->xrunCount = st.xrun_count;
+
+            DSORCA_CAPS caps{};
+            if (QueryCapsHandle(hDev, &caps)) {
+                inLat = caps.input_latency_samples;
+                outLat = caps.output_latency_samples;
+            }
+            outStatus->hwInLatencySamples = inLat;
+            outStatus->hwOutLatencySamples = outLat;
+        }
+
+        self->ReleaseDeviceHandle();
     }
 
     static void PanelAppliedThunk(void* userCtx, uint32_t newBufferSamples) {
@@ -1063,7 +1144,7 @@ private:
 
         EnterCriticalSection(&self->m_cs);
         self->m_preferredBufferSamples = newBufferSamples;
-        if (self->m_initialized && self->m_callbacks.asioMessage != nullptr) {
+        if (self->m_initialized.load(std::memory_order_acquire) && self->m_callbacks.asioMessage != nullptr) {
             asioMsgFn = self->m_callbacks.asioMessage;
             shouldNotify = true;
         }
@@ -1155,7 +1236,7 @@ private:
         long (*asioMsgFn)(long, long, void*, double*) = nullptr;
 
         EnterCriticalSection(&m_cs);
-        m_deviceLost = true;
+        m_deviceLost.store(true, std::memory_order_release);
         SetError("DS-ORCA MK3 disconnected during streaming.");
         asioMsgFn = m_callbacks.asioMessage;
         LeaveCriticalSection(&m_cs);
@@ -1168,13 +1249,14 @@ private:
 
     volatile LONG m_refCount;
     CRITICAL_SECTION m_cs;
-    HANDLE m_hDevice;
+    std::atomic<HANDLE> m_hDevice;
+    std::atomic<LONG> m_activeIoRefs;
     HWND m_sysHandle;
-    bool m_initialized;
-    bool m_buffersCreated;
-    bool m_running;
+    std::atomic<bool> m_initialized;
+    std::atomic<bool> m_buffersCreated;
+    std::atomic<bool> m_running;
     bool m_useTimeInfo;
-    bool m_deviceLost;
+    std::atomic<bool> m_deviceLost;
     std::atomic<bool> m_stopRequested;
     ASIOSampleRate m_currentSampleRate;
     uint32_t m_preferredBufferSamples;

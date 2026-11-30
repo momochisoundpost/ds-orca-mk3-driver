@@ -6,6 +6,13 @@ static NTSTATUS DsOrcaIsochUrbCompletion(
     _In_ PVOID Context
     );
 
+static NTSTATUS DsOrcaIsochSubmitSlot(
+    _Inout_ PDSORCA_USB_ENGINE Engine,
+    _Inout_ PDSORCA_ISOCH_URB_CTX Ctx
+    );
+
+static KDEFERRED_ROUTINE DsOrcaIsochResubmitDpc;
+
 static VOID DsOrcaIsochFillOutUrb(
     _Inout_ PDSORCA_USB_ENGINE Engine,
     _Inout_ PDSORCA_ISOCH_URB_CTX Ctx
@@ -141,6 +148,7 @@ static VOID DsOrcaIsochProcessCompletedInUrb(
 
     if (NT_SUCCESS(IrpStatus)) {
         ULONG numPkts = Ctx->Urb->UrbIsochronousTransfer.NumberOfPackets;
+        BOOLEAN pktErr = FALSE;
         if (numPkts > DSORCA_UFRAMES_PER_URB) {
             numPkts = DSORCA_UFRAMES_PER_URB;
         }
@@ -149,6 +157,7 @@ static VOID DsOrcaIsochProcessCompletedInUrb(
             PUSBD_ISO_PACKET_DESCRIPTOR pkt = &Ctx->Urb->UrbIsochronousTransfer.IsoPacket[i];
 
             if (!USBD_SUCCESS(pkt->Status)) {
+                pktErr = TRUE;
                 if (InterlockedCompareExchange(&Engine->Stopping, 0, 0) == 0) {
                     InterlockedIncrement(&Engine->XrunCount);
                 }
@@ -175,6 +184,10 @@ static VOID DsOrcaIsochProcessCompletedInUrb(
                     totalInFrames += frames;
                 }
             }
+        }
+        if (!pktErr && !USBD_SUCCESS(Ctx->Urb->UrbHeader.Status) &&
+            InterlockedCompareExchange(&Engine->Stopping, 0, 0) == 0) {
+            InterlockedIncrement(&Engine->XrunCount);
         }
     } else if (IrpStatus != STATUS_CANCELLED &&
                InterlockedCompareExchange(&Engine->Stopping, 0, 0) == 0) {
@@ -245,6 +258,43 @@ static NTSTATUS DsOrcaIsochSubmitSlot(
     return STATUS_SUCCESS;
 }
 
+static VOID DsOrcaIsochResubmitDpc(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID DeferredContext,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2
+    )
+{
+    PDSORCA_ISOCH_URB_CTX ctx = (PDSORCA_ISOCH_URB_CTX)DeferredContext;
+    PDSORCA_USB_ENGINE engine;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+
+    if (ctx == NULL || ctx->Engine == NULL) {
+        return;
+    }
+
+    engine = ctx->Engine;
+    ctx->SyncChainCount = 0u;
+
+    if (InterlockedCompareExchange(&engine->Stopping, 0, 0) == 0 &&
+        InterlockedCompareExchange(&engine->DeviceRemoved, 0, 0) == 0) {
+        NTSTATUS subStatus = DsOrcaIsochSubmitSlot(engine, ctx);
+        if (!NT_SUCCESS(subStatus) &&
+            InterlockedCompareExchange(&engine->Stopping, 0, 0) == 0 &&
+            InterlockedCompareExchange(&engine->DeviceRemoved, 0, 0) == 0) {
+            InterlockedIncrement(&engine->XrunCount);
+        }
+    }
+
+    if (InterlockedDecrement(&engine->PendingUrbCount) == 0) {
+        KeSetEvent(&engine->AllUrbsCompletedEvent, IO_NO_INCREMENT, FALSE);
+    }
+    ExReleaseRundownProtection(&engine->IsochRundown);
+}
+
 static NTSTATUS DsOrcaIsochUrbCompletion(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
@@ -256,6 +306,7 @@ static NTSTATUS DsOrcaIsochUrbCompletion(
     NTSTATUS irpStatus = Irp->IoStatus.Status;
     KIRQL oldIrql;
     BOOLEAN canResubmit = TRUE;
+    BOOLEAN deferToDpc = FALSE;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -272,12 +323,15 @@ static NTSTATUS DsOrcaIsochUrbCompletion(
         canResubmit = FALSE;
     } else if (!Irp->PendingReturned) {
         if (!NT_SUCCESS(irpStatus) || ctx->SyncChainCount >= 4u) {
-            canResubmit = FALSE;
+            deferToDpc = TRUE;
         } else {
             ctx->SyncChainCount++;
         }
     } else {
         ctx->SyncChainCount = 0u;
+        if (!NT_SUCCESS(irpStatus)) {
+            deferToDpc = TRUE;
+        }
     }
 
     if (ctx->IsIn) {
@@ -289,7 +343,15 @@ static NTSTATUS DsOrcaIsochUrbCompletion(
     if (canResubmit &&
         InterlockedCompareExchange(&engine->Stopping, 0, 0) == 0 &&
         InterlockedCompareExchange(&engine->DeviceRemoved, 0, 0) == 0) {
-        if (NT_SUCCESS(DsOrcaIsochSubmitSlot(engine, ctx))) {
+        if (deferToDpc) {
+            if (KeInsertQueueDpc(&ctx->ResubmitDpc, NULL, NULL)) {
+                return STATUS_MORE_PROCESSING_REQUIRED;
+            }
+            if (InterlockedCompareExchange(&engine->Stopping, 0, 0) == 0 &&
+                InterlockedCompareExchange(&engine->DeviceRemoved, 0, 0) == 0) {
+                InterlockedIncrement(&engine->XrunCount);
+            }
+        } else if (NT_SUCCESS(DsOrcaIsochSubmitSlot(engine, ctx))) {
             if (InterlockedDecrement(&engine->PendingUrbCount) == 0) {
                 KeSetEvent(&engine->AllUrbsCompletedEvent, IO_NO_INCREMENT, FALSE);
             }
@@ -363,6 +425,7 @@ static NTSTATUS DsOrcaIsochAllocateRing(
         ctx->BufferBytes = bufBytes;
         ctx->UrbSize = urbSize;
         KeInitializeSpinLock(&ctx->Lock);
+        KeInitializeDpc(&ctx->ResubmitDpc, DsOrcaIsochResubmitDpc, ctx);
 
         ctx->Buffer = (PUCHAR)DsOrcaAllocNonPaged(bufBytes);
         if (ctx->Buffer == NULL) {
@@ -507,11 +570,13 @@ VOID DsOrcaIsochStopAndDrainLocked(
 {
     ULONG retry;
     LARGE_INTEGER waitSlice;
+    BOOLEAN hadActivity;
 
     if (Engine == NULL) {
         return;
     }
 
+    hadActivity = (InterlockedCompareExchange(&Engine->IsochRunning, 0, 0) != 0);
     InterlockedExchange(&Engine->Stopping, 1);
 
     if (InterlockedCompareExchange(&Engine->PendingUrbCount, 0, 0) > 0) {
@@ -546,7 +611,12 @@ VOID DsOrcaIsochStopAndDrainLocked(
         }
     }
 
+    KeFlushQueuedDpcs();
     ExWaitForRundownProtectionRelease(&Engine->IsochRundown);
     InterlockedExchange(&Engine->IsochRunning, 0);
     DsOrcaIsochFreeRings(Engine);
+
+    if (hadActivity && Engine->BusRestartCb != NULL && Engine->MixerContext != NULL) {
+        Engine->BusRestartCb(Engine->MixerContext);
+    }
 }

@@ -494,7 +494,7 @@ static NTSTATUS DsOrcaAsioIoctlStart(
         : FALSE;
 
     if (!asio->StreamAcquired) {
-        status = DsOrcaUsbAcquireStream(&DevExt->UsbEngine, 0u, TRUE);
+        status = DsOrcaUsbAcquireStream(&DevExt->UsbEngine, 0u, TRUE, NULL);
         if (!NT_SUCCESS(status)) {
             if (status == STATUS_DEVICE_NOT_CONNECTED ||
                 status == STATUS_NO_SUCH_DEVICE ||

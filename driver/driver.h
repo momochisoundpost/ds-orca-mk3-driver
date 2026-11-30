@@ -53,6 +53,10 @@ typedef VOID (*PFN_DSORCA_MIXER_PUSH_IN)(
     _In_ ULONG Frames
     );
 
+typedef VOID (*PFN_DSORCA_MIXER_BUS_RESTART)(
+    _In_ PVOID Context
+    );
+
 typedef struct _DSORCA_USB_ENGINE DSORCA_USB_ENGINE, *PDSORCA_USB_ENGINE;
 
 typedef struct _DSORCA_ISOCH_URB_CTX {
@@ -65,6 +69,7 @@ typedef struct _DSORCA_ISOCH_URB_CTX {
     ULONG              SlotIndex;
     BOOLEAN            IsIn;
     ULONG              SyncChainCount;
+    KDPC               ResubmitDpc;
     KSPIN_LOCK         Lock;
     volatile LONG      InFlight;
     INT32              ScratchFrames[DSORCA_UFRAMES_PER_URB * DSORCA_MAX_FRAMES_PER_UFRAME * 2u];
@@ -106,6 +111,7 @@ struct _DSORCA_USB_ENGINE {
 
     PFN_DSORCA_MIXER_PULL_OUT     PullCb;
     PFN_DSORCA_MIXER_PUSH_IN      PushCb;
+    PFN_DSORCA_MIXER_BUS_RESTART  BusRestartCb;
     PVOID                         MixerContext;
 
     volatile LONG64               PlaybackFrames;
@@ -140,7 +146,8 @@ VOID DsOrcaUsbStopAndDrain(
 NTSTATUS DsOrcaUsbAcquireStream(
     _Inout_ PDSORCA_USB_ENGINE Engine,
     _In_ ULONG RequestedRate,
-    _In_ BOOLEAN IsAsio
+    _In_ BOOLEAN IsAsio,
+    _Out_opt_ PBOOLEAN BusRestarted
     );
 
 VOID DsOrcaUsbReleaseStream(
@@ -362,6 +369,10 @@ VOID DsOrcaMixerResetCaptureFifoForAsio(
 VOID DsOrcaMixerOnHardwareRateChanged(
     _Inout_ PDSORCA_ENGINE_MIXER Mixer,
     _In_ ULONG NewHwRate
+    );
+
+VOID DsOrcaMixerOnBusRestart(
+    _In_ PVOID Context
     );
 
 VOID DsOrcaMixerPullRenderFrames(

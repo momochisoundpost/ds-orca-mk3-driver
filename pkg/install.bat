@@ -88,23 +88,20 @@ if "%PNP_RC%"=="259" (
         echo [OK] Driver package staged or already up to date ^(re-plug device if not yet attached^).
         goto :pnp_ok
     )
-    set "EXISTING_OEM_INF="
-    for %%I in ("%SystemRoot%\INF\oem*.inf") do (
-        if not defined EXISTING_OEM_INF (
-            findstr /i /c:"ds_orca_uac2.sys" "%%~I" >nul 2>&1
-            if not errorlevel 1 set "EXISTING_OEM_INF=%%~nxI"
+    if "!PNP_STAGE_RC!"=="259" (
+        set "EXISTING_OEM_INF="
+        for %%I in ("%SystemRoot%\INF\oem*.inf") do (
+            if not defined EXISTING_OEM_INF (
+                findstr /i /c:"ds_orca_uac2.sys" "%%~I" >nul 2>&1
+                if not errorlevel 1 set "EXISTING_OEM_INF=%%~nxI"
+            )
+        )
+        if defined EXISTING_OEM_INF (
+            echo [OK] Driver package staged or already up to date as !EXISTING_OEM_INF! ^(re-plug device if not yet attached^).
+            goto :pnp_ok
         )
     )
-    if "!PNP_STAGE_RC!"=="259" if defined EXISTING_OEM_INF (
-        echo [OK] Driver package staged or already up to date ^(re-plug device if not yet attached^).
-        goto :pnp_ok
-    )
-    if defined EXISTING_OEM_INF (
-        echo [WARN] pnputil -a returned !PNP_STAGE_RC!, but existing package !EXISTING_OEM_INF! is present.
-        echo [OK] Driver package staged or already up to date ^(re-plug device if not yet attached^).
-        goto :pnp_ok
-    )
-    echo [ERROR] pnputil -i -a returned 259, pnputil -a failed with exit code !PNP_STAGE_RC!, and no existing oem*.inf for ds_orca_uac2.sys was found. 1>&2
+    echo [ERROR] pnputil -i -a returned 259 and pnputil -a failed with exit code !PNP_STAGE_RC!. 1>&2
     exit /b !PNP_STAGE_RC!
 )
 echo [ERROR] pnputil -i -a failed with exit code %PNP_RC%. 1>&2

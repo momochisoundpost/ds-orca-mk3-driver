@@ -557,6 +557,7 @@ extern "C" NTSTATUS DsOrcaStartDevice(
 
     devExt->UsbEngine.PullCb = DsOrcaMixerPullRenderFrames;
     devExt->UsbEngine.PushCb = DsOrcaMixerPushCaptureFrames;
+    devExt->UsbEngine.BusRestartCb = DsOrcaMixerOnBusRestart;
     devExt->UsbEngine.MixerContext = &devExt->Mixer;
 
     if (!devExt->SubdevicesRegistered) {

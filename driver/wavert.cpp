@@ -224,20 +224,69 @@ extern "C" VOID DsOrcaMixerOnHardwareRateChanged(
 
     KeAcquireSpinLock(&Mixer->Lock, &oldIrql);
     if (Mixer->WaveRtRender.Active && Mixer->WaveRtRender.SampleRate != 0u) {
-        INT32 pl = Mixer->RenderSrc.prev_l;
-        INT32 pr = Mixer->RenderSrc.prev_r;
-        dsorca_src_init(&Mixer->RenderSrc, Mixer->WaveRtRender.SampleRate, NewHwRate);
-        Mixer->RenderSrc.prev_l = pl;
-        Mixer->RenderSrc.prev_r = pr;
+        if (Mixer->RenderSrc.in_rate != Mixer->WaveRtRender.SampleRate ||
+            Mixer->RenderSrc.out_rate != NewHwRate) {
+            INT32 pl = Mixer->RenderSrc.prev_l;
+            INT32 pr = Mixer->RenderSrc.prev_r;
+            dsorca_src_init(&Mixer->RenderSrc, Mixer->WaveRtRender.SampleRate, NewHwRate);
+            Mixer->RenderSrc.prev_l = pl;
+            Mixer->RenderSrc.prev_r = pr;
+        }
     }
     if (Mixer->WaveRtCapture.Active && Mixer->WaveRtCapture.SampleRate != 0u) {
-        INT32 pl = Mixer->CaptureSrc.prev_l;
-        INT32 pr = Mixer->CaptureSrc.prev_r;
-        dsorca_src_init(&Mixer->CaptureSrc, NewHwRate, Mixer->WaveRtCapture.SampleRate);
-        Mixer->CaptureSrc.prev_l = pl;
-        Mixer->CaptureSrc.prev_r = pr;
+        if (Mixer->CaptureSrc.in_rate != NewHwRate ||
+            Mixer->CaptureSrc.out_rate != Mixer->WaveRtCapture.SampleRate) {
+            INT32 pl = Mixer->CaptureSrc.prev_l;
+            INT32 pr = Mixer->CaptureSrc.prev_r;
+            dsorca_src_init(&Mixer->CaptureSrc, NewHwRate, Mixer->WaveRtCapture.SampleRate);
+            Mixer->CaptureSrc.prev_l = pl;
+            Mixer->CaptureSrc.prev_r = pr;
+        }
     }
     KeReleaseSpinLock(&Mixer->Lock, oldIrql);
+}
+
+extern "C" VOID DsOrcaMixerOnBusRestart(
+    _In_ PVOID Context
+    )
+{
+    PDSORCA_ENGINE_MIXER mixer = (PDSORCA_ENGINE_MIXER)Context;
+    KIRQL oldIrql;
+
+    if (mixer == NULL || mixer->Engine == NULL) {
+        return;
+    }
+
+    KeAcquireSpinLock(&mixer->Lock, &oldIrql);
+    mixer->LastObservedPlaybackFrames =
+        InterlockedCompareExchange64(&mixer->Engine->PlaybackFrames, 0, 0);
+
+    if (mixer->WaveRtRender.Active != 0 && mixer->WaveRtRender.BufferBytes > 0u) {
+        PDSORCA_WAVERT_SLOT slot = &mixer->WaveRtRender;
+        ULONG i;
+
+        slot->TotalPlayedBytes = slot->TotalConsumedBytes;
+        slot->PendingHead = 0u;
+        slot->PendingTail = 0u;
+        slot->PendingCount = 0u;
+        slot->PreRollSkipHwFrames = 0u;
+
+        if (slot->NotificationCount > 0u && slot->EventCount > 0u) {
+            ULONG periodBytes = slot->BufferBytes / slot->NotificationCount;
+            if (periodBytes > 0u) {
+                ULONG64 curPeriod = slot->TotalPlayedBytes / (ULONG64)periodBytes;
+                if (curPeriod > slot->LastNotifiedPeriod) {
+                    slot->LastNotifiedPeriod = curPeriod;
+                    for (i = 0u; i < slot->EventCount; ++i) {
+                        if (slot->NotificationEvents[i] != NULL) {
+                            KeSetEvent(slot->NotificationEvents[i], IO_NO_INCREMENT, FALSE);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    KeReleaseSpinLock(&mixer->Lock, oldIrql);
 }
 
 static VOID DsOrcaWaveRtNotifyPositionLocked(
@@ -1317,15 +1366,15 @@ STDMETHODIMP_(NTSTATUS) CDsOrcaWaveRtStream::SetState(
 
     if (State == KSSTATE_RUN) {
         BOOLEAN wasAlreadyRunningOnBus;
+        BOOLEAN busRestarted = FALSE;
         ULONG hwRate;
 
         if (m_OwnedVirt == NULL || m_OwnedBytes == 0u) {
             return STATUS_INVALID_DEVICE_STATE;
         }
 
-        wasAlreadyRunningOnBus = (InterlockedCompareExchange(&m_DevExt->UsbEngine.IsochRunning, 0, 0) != 0);
-
         KeAcquireSpinLock(&mixer->Lock, &oldIrql);
+        wasAlreadyRunningOnBus = (InterlockedCompareExchange(&m_DevExt->UsbEngine.IsochRunning, 0, 0) != 0);
         hwRate = (m_DevExt->UsbEngine.ActiveSampleRate != 0u)
             ? m_DevExt->UsbEngine.ActiveSampleRate
             : DSORCA_DEFAULT_SAMPLE_RATE;
@@ -1363,10 +1412,17 @@ STDMETHODIMP_(NTSTATUS) CDsOrcaWaveRtStream::SetState(
         KeReleaseSpinLock(&mixer->Lock, oldIrql);
 
         if (!m_UsbAcquired) {
-            status = DsOrcaUsbAcquireStream(&m_DevExt->UsbEngine, m_SampleRate, FALSE);
+            status = DsOrcaUsbAcquireStream(&m_DevExt->UsbEngine, m_SampleRate, FALSE, &busRestarted);
             if (!NT_SUCCESS(status)) {
                 KeAcquireSpinLock(&mixer->Lock, &oldIrql);
-                slot->Active = 0;
+                if (slot->StreamObject == this) {
+                    slot->Active = 0;
+                    slot->PendingHead = 0u;
+                    slot->PendingTail = 0u;
+                    slot->PendingCount = 0u;
+                    slot->PreRollSkipHwFrames = 0u;
+                    slot->TotalPlayedBytes = slot->TotalConsumedBytes;
+                }
                 KeReleaseSpinLock(&mixer->Lock, oldIrql);
                 return status;
             }
@@ -1379,6 +1435,9 @@ STDMETHODIMP_(NTSTATUS) CDsOrcaWaveRtStream::SetState(
             ? m_DevExt->UsbEngine.ActiveSampleRate
             : DSORCA_DEFAULT_SAMPLE_RATE;
         if (!m_IsCapture) {
+            if (busRestarted) {
+                slot->PreRollSkipHwFrames = 0u;
+            }
             if (mixer->RenderSrc.out_rate != hwRate) {
                 INT32 pl = mixer->RenderSrc.prev_l;
                 INT32 pr = mixer->RenderSrc.prev_r;

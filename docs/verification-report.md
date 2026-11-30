@@ -1,5 +1,8 @@
 # DS-ORCA MK3 Windows 8.1 x64 Verification Report
 
+> [!NOTE]
+> The automated Windows 8.1 x64 VM verification results and `build/vm_verify.log` excerpts in Sections 1–3 below were captured against commit `f5e77f7`. Subsequent final-review code fixes (post-`e351f1c` Wave 1: WaveRT bus-restart `Pending[]`/pre-roll settlement, isoch URB `SyncChainCount >= 4` DPC resubmission, mid-stream SRC phase guard, ASIO `SwitchEvent` start ordering, lock-free ASIO `outputReady()` / non-blocking panel telemetry, and strict `install.bat` exit `259` handling) were verified via offline build (`scripts/build_dist.ps1`), Windows 8.1 PE import audit (`tools/check_win81_imports.py`), `InfVerif`/`Inf2Cat`/SignTool, and user-mode unit/self tests, and await re-confirmation in the Windows 8.1 VM and bare-metal Mac mini acceptance pass.
+
 ## 1. Environment & Package Metadata
 
 | Item | Verified Value |
@@ -44,7 +47,7 @@ Execution window: `2026-11-29 15:44:00` to `2026-11-29 15:45:38` (source log: `b
 | Concurrent WASAPI + ASIO x86 WOW64 `48000 Hz` | **PASS** | `asio_host_test32.exe`: `createBuffers(256)`, `getLatencies=(1568, 544)`, `50` `bufferSwitchTimeInfo` callbacks, monotonic `ASIOTime`; background WASAPI stayed alive |
 | Multi-client WASAPI Shared Playback (`45 s`) | **PASS*** | `frames=1906080 pumpCycles=2630 rate=48000 Hz` (`39.71 s` delivered over `45 s`, exit `0`; see **Note on Audible Stutter During Rate Switches** below) |
 | Crash Recovery (`TerminateProcess`) | **PASS** | Killed `asio_host_test64.exe` (`PID=2496`) via `Stop-Process -Force` after 2 s; WASAPI (`PID=3968`) stayed uninterrupted (`frames=1445760 pumpCycles=1919`, `30.12 s` / `30 s`, exit `0`); immediate ASIO reconnect succeeded (`getLatencies=(1568, 544)`, `50` callbacks, exit `0`) |
-| Driver Verifier `/query` Audit | **PASS** | `ds_orca_uac2.sys` (`loads: 1, unloads: 0`), `Flags: 0x000209BB`, `AllocationsAttempted: 812824`, `AllocationsSucceededSpecialPool: 812824`, `AllocationsFailed: 0`, `Trims: 27442`, `CurrentPagedPoolAllocations: 0`, `CurrentNonPagedPoolAllocations: 6` (pre-uninstall active state) |
+| Driver Verifier `/query` Audit | **PASS** | `ds_orca_uac2.sys` (`loads: 1, unloads: 0`), `Flags: 0x000209BB`; global system verifier stats: `AllocationsAttempted: 812824`, `AllocationsSucceededSpecialPool: 812824`, `AllocationsFailed: 0`, `Trims: 27442`; `ds_orca_uac2.sys` per-driver pool counters (`build/vm_verify.log:195-203`): `CurrentPagedPoolAllocations: 0`, `CurrentNonPagedPoolAllocations: 6`, `PeakNonPagedPoolAllocations: 45`, `NonPagedPoolUsageInBytes: 113092`, `PeakNonPagedPoolUsageInBytes: 158964` |
 | System Event Log Audit | **PASS** | `0` BugCheck (`EventID 1001`), unexpected shutdown (`EventID 41`), or `ds_orca_uac2` errors |
 | Offline `uninstall.bat` | **PASS** | Unregistered `ds_orca_asio64.dll` & `ds_orca_asio32.dll`; deleted `oem56.inf` via `pnputil -f -d` |
 | Interactive USB Unplug & Sleep/Resume | **SKIP** | Skipped because run used `-NonInteractive` (tracked in Section 4) |
@@ -55,7 +58,7 @@ Execution window: `2026-11-29 15:44:00` to `2026-11-29 15:45:38` (source log: `b
 - This matches three interacting factors observed in the driver and test environment:
   1. **Mid-stream USB clock & alt-setting transitions:** `DsOrcaUsbSetSampleRate` (`driver/usb_uac2.c`) calls `DsOrcaIsochStopAndDrainLocked`, `DsOrcaUsbRevertAlt0Locked`, `DsOrcaUsbApplyClockRateLocked`, and `DsOrcaUsbEnsureStreamingLocked` whenever the hardware clock rate changes, momentarily stopping, draining, and restarting USB isochronous URBs across each `44.1k / 48k / 96k` switch.
   2. **VMware USB 2.0 passthrough isochronous jitter** inside the virtualized host controller.
-  3. **Driver Verifier (`0x000209BB`) overhead:** `812,824` special-pool allocations (`27,442` trims) during the short ~95-second test session.
+  3. **Driver Verifier (`0x000209BB`) overhead:** global Driver Verifier special-pool tracking recorded `812,824` system-wide `AllocationsAttempted` (`27,442` `Trims`) during the ~95-second test session, while `ds_orca_uac2.sys`'s own per-driver pool counters (`build/vm_verify.log:195-203`) stayed bounded at `CurrentNonPagedPoolAllocations: 6` (`PeakNonPagedPoolAllocations: 45`, `PeakNonPagedPoolUsageInBytes: 158964`).
 - **Required follow-up:** Confirm steady-state audio quality (and multi-client quality at fixed vs. switched sample rates) on bare-metal Windows 8.1 x64 (Mac mini) without Driver Verifier or USB virtualization overhead.
 
 ---

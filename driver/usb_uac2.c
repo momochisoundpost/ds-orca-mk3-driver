@@ -904,11 +904,18 @@ VOID DsOrcaUsbStopAndDrain(
 NTSTATUS DsOrcaUsbAcquireStream(
     _Inout_ PDSORCA_USB_ENGINE Engine,
     _In_ ULONG RequestedRate,
-    _In_ BOOLEAN IsAsio
+    _In_ BOOLEAN IsAsio,
+    _Out_opt_ PBOOLEAN BusRestarted
     )
 {
     NTSTATUS status = STATUS_SUCCESS;
     ULONG targetRate;
+    BOOLEAN wasRunning;
+    BOOLEAN stoppedForRestart = FALSE;
+
+    if (BusRestarted != NULL) {
+        *BusRestarted = FALSE;
+    }
 
     if (Engine == NULL || Engine->LowerDo == NULL) {
         return STATUS_INVALID_PARAMETER;
@@ -921,6 +928,7 @@ NTSTATUS DsOrcaUsbAcquireStream(
         return STATUS_DEVICE_REMOVED;
     }
 
+    wasRunning = (InterlockedCompareExchange(&Engine->IsochRunning, 0, 0) != 0);
     targetRate = (RequestedRate != 0u) ? RequestedRate : Engine->ActiveSampleRate;
     if (!DsOrcaIsRateSupported(Engine, targetRate)) {
         KeReleaseMutex(&Engine->ControlMutex, FALSE);
@@ -932,6 +940,7 @@ NTSTATUS DsOrcaUsbAcquireStream(
             if (InterlockedCompareExchange(&Engine->IsochRunning, 0, 0) != 0) {
                 DsOrcaIsochStopAndDrainLocked(Engine);
                 DsOrcaUsbRevertAlt0Locked(Engine);
+                stoppedForRestart = TRUE;
             }
             status = DsOrcaUsbApplyClockRateLocked(Engine, targetRate);
             if (!NT_SUCCESS(status)) {
@@ -948,6 +957,7 @@ NTSTATUS DsOrcaUsbAcquireStream(
             if (InterlockedCompareExchange(&Engine->IsochRunning, 0, 0) != 0) {
                 DsOrcaIsochStopAndDrainLocked(Engine);
                 DsOrcaUsbRevertAlt0Locked(Engine);
+                stoppedForRestart = TRUE;
             }
             status = DsOrcaUsbApplyClockRateLocked(Engine, targetRate);
             if (!NT_SUCCESS(status)) {
@@ -967,6 +977,8 @@ NTSTATUS DsOrcaUsbAcquireStream(
         } else if (Engine->WaveRtStreamCount > 0u) {
             Engine->WaveRtStreamCount--;
         }
+    } else if (BusRestarted != NULL) {
+        *BusRestarted = (!wasRunning || stoppedForRestart) ? TRUE : FALSE;
     }
 
     KeReleaseMutex(&Engine->ControlMutex, FALSE);
