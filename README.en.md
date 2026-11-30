@@ -7,7 +7,7 @@
 An open-source, native Windows kernel-mode USB Audio Class 2.0 (UAC2) driver, dual-architecture ASIO 2.3 stack, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) — bringing full-duplex studio audio, **Windows 8.1 (64-bit)** support, and zero-workaround **multi-client audio** to Windows 8.1, 10, and 11.
 
 > **Latest Release:** [**v1.1.0 — Download Offline Bundle (`ds-orca-mk3-driver-v1.1.0-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0)  
-> **Verified Live:** **Pro Tools 12.5** (Windows 8.1 x64) & **Nuendo 14** (Windows 10 x64)
+> **Verified Stable:** **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, & **REAPER**
 
 ---
 
@@ -25,7 +25,7 @@ This project replaces the generic class driver on Windows with a dedicated nativ
 ## Key Features
 
 - **Windows 8.1, 10 & 11 (64-bit) support:** Pure **WDM + PortCls WaveRT** kernel driver (`ds_orca_uac2.sys`, `DriverVer = 1.1.0.0`) compiled against the Windows 8.1 ABI (`NTDDI_WINBLUE`) with **zero KMDF runtime dependency**.
-- **Native ASIO 2.3 (x64 & x86):** Dual-architecture COM DLLs (`ds_orca_asio64.dll` and `ds_orca_asio32.dll`) verified with **Pro Tools 12.5** (Windows 8.1) and **Nuendo 14** (Windows 10), exposing 2-in/2-out `ASIOSTInt32LSB` (24-bit MSB-aligned) channels and power-of-two buffers (`64`–`2048` samples).
+- **Native ASIO 2.3 (x64 & x86):** Dual-architecture COM DLLs (`ds_orca_asio64.dll` and `ds_orca_asio32.dll`) verified stable with **Pro Tools 12.5** (Windows 8.1), **Nuendo 14** (Windows 10), **FL Studio**, and **REAPER**, exposing 2-in/2-out `ASIOSTInt32LSB` (24-bit MSB-aligned) channels and power-of-two buffers (`64`–`2048` samples).
 - **True multi-client audio at any sample rate:** A unified kernel streaming engine owns the USB pipes and mixes Windows WDM/WASAPI Shared Mode audio into the active ASIO output — including an integer fixed-point kernel resampler when Windows and your DAW run at different sample rates.
 - **Native Win32 System-Tray Control Panel (`ds_orca_panel.exe`):**
   - 5-tab notification-area utility (**Status**, **Buffer Settings**, **Volume**, **Info**, **About**) with zero `.NET` / WebView2 runtime dependencies.
@@ -93,6 +93,18 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
    - *Offline / airgapped studio tip:* If your studio PC is intentionally disconnected from the internet for stability, you can download the `.zip` on your phone and transfer it over USB cable, or copy it via a USB flash drive first before extracting locally.
 3. Plug in the DS-ORCA MK3 and run `install.bat` **as Administrator** (imports `ds_orca_test_root.cer`, installs `ds_orca_uac2.inf` v1.1.0.0, registers `ds_orca_asio64.dll` & `ds_orca_asio32.dll`, installs `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility minimized).
 4. To uninstall completely, run `uninstall.bat` **as Administrator**.
+
+---
+
+## Stability Tips & Workarounds
+
+- **AMD Ryzen & Intel Core Ultra (Chiplet / Hybrid CPUs):**
+  - Enable **Safe Mode** in the **Buffer Settings** tab (or from the tray right-click menu) if you experience dropouts or crackling.
+  - As an additional BIOS/UEFI recommendation, consider disabling **Hyper-Threading / SMT**, especially on hybrid CPUs with separate Performance (P-core) and Efficiency (E-core) clusters.
+- **Buffer sizes below 256 samples / Sample rates above 48 kHz:**
+  - Set Windows **Processor Scheduling** to **Background Services** (*System Properties → Advanced → Performance Settings → Advanced → Adjust for best performance of: **Background services***) for better real-time audio stability.
+- **Virtual Machine (VM) Users:**
+  - For best stability inside a VM, pass through a dedicated **PCIe USB controller card** directly (rather than emulated USB device passthrough) and enable **CPU pinning**.
 
 ---
 
