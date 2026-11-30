@@ -48,7 +48,8 @@ Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel
    bcdedit /set testsigning on
    shutdown /r /t 0
    ```
-2. Download dan ekstrak [**`ds-orca-mk3-driver-v1.1.0-win64.zip`**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0) ke folder lokal (misalnya `C:\ds-orca-mk3-driver`).
+2. Download [**`ds-orca-mk3-driver-v1.1.0-win64.zip`**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0), lalu ekstrak ke folder lokal (misalnya `C:\ds-orca-mk3-driver`).
+   - *Tips buat PC studio tanpa internet (offline):* Kamu bisa download file `.zip`-nya lewat HP lalu transfer via kabel data, atau *copy* dulu ke flashdisk dari komputer lain, baru pindahkan ke folder lokal di PC studio.
 3. Colokkan **DS-ORCA MK3** ke port USB, lalu klik kanan **`install.bat`** → **Run as Administrator**.
 4. Selesai! Ikon **DS-ORCA MK3 Control Panel** otomatis muncul di pojok kanan bawah taskbar, dan di DAW tinggal pilih **DS-ORCA MK3** sebagai *Playback Engine / ASIO Device*.
 
@@ -82,6 +83,14 @@ powershell -ExecutionPolicy Bypass -File scripts\build_dist.ps1
 ```
 
 Lihat [README.en.md](README.en.md) untuk dokumentasi arsitektur teknis lengkap dalam bahasa Inggris.
+
+---
+
+## Dukung Proyek Ini
+
+Kalau driver ini membantu kerjaan rekaman atau *mixing* kamu, kamu bisa ikut mendukung pengembangan, *maintenance*, dan peningkatan stabilitas driver ini lewat Saweria:
+
+☕ **[Dukung via Saweria (saweria.co/bukancaitlyn)](https://saweria.co/bukancaitlyn)**
 
 ---
 

@@ -89,7 +89,8 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
    bcdedit /set testsigning on
    shutdown /r /t 0
    ```
-2. Download and extract [`ds-orca-mk3-driver-v1.1.0-win64.zip`](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0) to a local folder (e.g., `C:\ds-orca-mk3-driver`).
+2. Download [`ds-orca-mk3-driver-v1.1.0-win64.zip`](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0) and extract it to a local folder (e.g., `C:\ds-orca-mk3-driver`).
+   - *Offline / airgapped studio tip:* If your studio PC is intentionally disconnected from the internet for stability, you can download the `.zip` on your phone and transfer it over USB cable, or copy it via a USB flash drive first before extracting locally.
 3. Plug in the DS-ORCA MK3 and run `install.bat` **as Administrator** (imports `ds_orca_test_root.cer`, installs `ds_orca_uac2.inf` v1.1.0.0, registers `ds_orca_asio64.dll` & `ds_orca_asio32.dll`, installs `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility minimized).
 4. To uninstall completely, run `uninstall.bat` **as Administrator**.
 
@@ -118,6 +119,14 @@ Build, audit, test, and package the complete 9-file signed bundle into `dist\ds-
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build_dist.ps1
 ```
+
+---
+
+## Support This Project
+
+If this driver helps your studio or home-recording setup, consider supporting ongoing maintenance and stability improvements via Saweria:
+
+☕ **[Support via Saweria (saweria.co/bukancaitlyn)](https://saweria.co/bukancaitlyn)**
 
 ---
 
