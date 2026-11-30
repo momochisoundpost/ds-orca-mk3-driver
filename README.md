@@ -68,6 +68,17 @@ Klik kanan **`uninstall.bat`** → **Run as Administrator**. Script akan menutup
 - **Pengguna Virtual Machine (VM):**
   - Jika menjalankan driver ini di dalam VM, usahakan lakukan **PCIe passthrough** langsung untuk kartu/kontroller USB khusus (bukan USB passthrough emulasi biasa) dan aktifkan fitur **CPU pinning** untuk meminimalkan *stutter* atau *jitter* USB.
 
+### Rule of Thumb Buffer Size (Audio Post-Production Film / TV)
+
+Sebagai panduan praktis untuk alur kerja *post-production* film/TV (seperti di **momochisoundpost**):
+
+| Buffer Size | Tahap Pekerjaan |
+|---|---|
+| **64 / 128 samples** | Dialog editing, *foley recording*, dan ADR |
+| **128 / 256 samples** | Editing umum (*general editorial*) dan *scoring* dengan plugin ringan *(untuk library berat seperti Kontakt dengan banyak track, disarankan langsung **512 samples**)* |
+| **512 samples** | Premix & Final Mix |
+| **1024 samples** | Proses *bounce* / *print* |
+
 ---
 
 ## Untuk Developer (Build dari Source)

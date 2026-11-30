@@ -106,6 +106,17 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
 - **Virtual Machine (VM) Users:**
   - For best stability inside a VM, pass through a dedicated **PCIe USB controller card** directly (rather than emulated USB device passthrough) and enable **CPU pinning**.
 
+### Buffer Size Rule of Thumb (Film / TV Audio Post-Production)
+
+Practical starting points for film/TV audio post-production workflows (as used at **momochisoundpost**):
+
+| Buffer Size | Workflow Stage |
+|---|---|
+| **64 / 128 samples** | Dialogue editing, foley recording, and ADR |
+| **128 / 256 samples** | General editorial and scoring with lightweight plugins *(for heavy sample libraries like Kontakt across many tracks, jump straight to **512 samples**)* |
+| **512 samples** | Premix & Final Mix |
+| **1024 samples** | Bounce / stem print |
+
 ---
 
 ## Repository Layout & Building from Source
