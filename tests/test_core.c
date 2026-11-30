@@ -53,14 +53,19 @@ static const uint8_t k_ds_orca_live_cfg[421] = {
 
 static void test_ioctl_abi_sizes(void) {
     const GUID* guid = &GUID_DEVINTERFACE_DSORCA_ASIO;
-    const uint32_t ioctls[7] = {
+    const GUID* ctrl_guid = &GUID_DEVINTERFACE_DSORCA_CONTROL;
+    const uint32_t ioctls[11] = {
         IOCTL_DSORCA_GET_CAPS,
         IOCTL_DSORCA_SET_SAMPLE_RATE,
         IOCTL_DSORCA_PREPARE_BUFFERS,
         IOCTL_DSORCA_START,
         IOCTL_DSORCA_STOP,
         IOCTL_DSORCA_RELEASE_BUFFERS,
-        IOCTL_DSORCA_GET_STATUS
+        IOCTL_DSORCA_GET_STATUS,
+        IOCTL_DSORCA_GET_DEVICE_INFO,
+        IOCTL_DSORCA_SET_SAFE_MODE,
+        IOCTL_DSORCA_SET_ASIO_CLIENT_INFO,
+        IOCTL_DSORCA_RESET_XRUNS
     };
 
     TEST_ASSERT(sizeof(DSORCA_SET_RATE_REQ) == 4);
@@ -70,15 +75,34 @@ static void test_ioctl_abi_sizes(void) {
     TEST_ASSERT(offsetof(DSORCA_SHARED_HEADER, reserved) == 32);
     TEST_ASSERT(sizeof(DSORCA_STATUS) == 32);
     TEST_ASSERT(sizeof(DSORCA_CAPS) == 68);
+    TEST_ASSERT(sizeof(DSORCA_DEVICE_INFO) == 552u);
+    TEST_ASSERT(sizeof(DSORCA_SAFE_MODE_REQ) == 4u);
+    TEST_ASSERT(sizeof(DSORCA_ASIO_CLIENT_INFO_REQ) == 136u);
+    TEST_ASSERT(offsetof(DSORCA_DEVICE_INFO, manufacturer) == 40u);
+    TEST_ASSERT(offsetof(DSORCA_DEVICE_INFO, product) == 168u);
+    TEST_ASSERT(offsetof(DSORCA_DEVICE_INFO, serial_number) == 296u);
+    TEST_ASSERT(offsetof(DSORCA_DEVICE_INFO, asio_client_name) == 424u);
+    TEST_ASSERT(offsetof(DSORCA_ASIO_CLIENT_INFO_REQ, client_name) == 8u);
+    TEST_ASSERT(DSORCA_DRIVER_VERSION_PACKED == 0x00010100u);
+    TEST_ASSERT(sizeof(DSORCA_CTRL_REF_STRING) == sizeof(L"ctrl"));
+    TEST_ASSERT(sizeof(DSORCA_CTRL_DEVICE_SUFFIX) == sizeof(L"\\ctrl"));
 
     TEST_ASSERT(guid->Data1 == 0x7A4E2C11u);
     TEST_ASSERT(guid->Data2 == 0x9B3Du);
     TEST_ASSERT(guid->Data3 == 0x4E8Au);
     TEST_ASSERT(guid->Data4[0] == 0xA1u && guid->Data4[7] == 0x41u);
 
-    for (size_t i = 0; i < 7; ++i) {
+    TEST_ASSERT(ctrl_guid->Data1 == 0x8E6F4A23u);
+    TEST_ASSERT(ctrl_guid->Data2 == 0x5C19u);
+    TEST_ASSERT(ctrl_guid->Data3 == 0x4D7Bu);
+    TEST_ASSERT(ctrl_guid->Data4[0] == 0x9Eu && ctrl_guid->Data4[1] == 0x42u &&
+                ctrl_guid->Data4[2] == 0x1Fu && ctrl_guid->Data4[3] == 0x7Au &&
+                ctrl_guid->Data4[4] == 0x38u && ctrl_guid->Data4[5] == 0xC4u &&
+                ctrl_guid->Data4[6] == 0xD5u && ctrl_guid->Data4[7] == 0x02u);
+
+    for (size_t i = 0; i < 11; ++i) {
         TEST_ASSERT((ioctls[i] & 0x3u) == METHOD_BUFFERED);
-        for (size_t j = i + 1; j < 7; ++j) {
+        for (size_t j = i + 1; j < 11; ++j) {
             TEST_ASSERT(ioctls[i] != ioctls[j]);
         }
     }
