@@ -368,12 +368,12 @@ static NTSTATUS DsOrcaIsochUrbCompletion(
 }
 
 static VOID DsOrcaIsochFreeRing(
-    _Inout_updates_(DSORCA_URB_RING_DEPTH) PDSORCA_ISOCH_URB_CTX Ring
+    _Inout_updates_(DSORCA_URB_RING_MAX_DEPTH) PDSORCA_ISOCH_URB_CTX Ring
     )
 {
     ULONG i;
 
-    for (i = 0u; i < DSORCA_URB_RING_DEPTH; ++i) {
+    for (i = 0u; i < DSORCA_URB_RING_MAX_DEPTH; ++i) {
         PDSORCA_ISOCH_URB_CTX ctx = &Ring[i];
         if (ctx->Irp != NULL) {
             IoFreeIrp(ctx->Irp);
@@ -403,7 +403,7 @@ static VOID DsOrcaIsochFreeRings(
 
 static NTSTATUS DsOrcaIsochAllocateRing(
     _Inout_ PDSORCA_USB_ENGINE Engine,
-    _Out_writes_(DSORCA_URB_RING_DEPTH) PDSORCA_ISOCH_URB_CTX Ring,
+    _Out_writes_(DSORCA_URB_RING_MAX_DEPTH) PDSORCA_ISOCH_URB_CTX Ring,
     _In_ ULONG PacketSizeBytes,
     _In_ BOOLEAN IsIn
     )
@@ -416,7 +416,7 @@ static NTSTATUS DsOrcaIsochAllocateRing(
         return STATUS_INVALID_PARAMETER;
     }
 
-    for (i = 0u; i < DSORCA_URB_RING_DEPTH; ++i) {
+    for (i = 0u; i < DSORCA_URB_RING_MAX_DEPTH; ++i) {
         PDSORCA_ISOCH_URB_CTX ctx = &Ring[i];
         RtlZeroMemory(ctx, sizeof(*ctx));
         ctx->Engine = Engine;
@@ -477,12 +477,12 @@ static VOID DsOrcaIsochAbortPipeSafe(
 }
 
 static VOID DsOrcaIsochCancelRingIrps(
-    _Inout_updates_(DSORCA_URB_RING_DEPTH) PDSORCA_ISOCH_URB_CTX Ring
+    _Inout_updates_(DSORCA_URB_RING_MAX_DEPTH) PDSORCA_ISOCH_URB_CTX Ring
     )
 {
     ULONG i;
 
-    for (i = 0u; i < DSORCA_URB_RING_DEPTH; ++i) {
+    for (i = 0u; i < DSORCA_URB_RING_MAX_DEPTH; ++i) {
         PDSORCA_ISOCH_URB_CTX ctx = &Ring[i];
         KIRQL oldIrql;
 

@@ -85,6 +85,10 @@ extern "C" VOID DsOrcaDevExtRelease(
             RtlFreeUnicodeString(&DevExt->AsioInterfaceSymLink);
             DevExt->AsioInterfaceSymLink.Buffer = NULL;
         }
+        if (DevExt->CtrlInterfaceSymLink.Buffer != NULL) {
+            RtlFreeUnicodeString(&DevExt->CtrlInterfaceSymLink);
+            DevExt->CtrlInterfaceSymLink.Buffer = NULL;
+        }
         if (DevExt->LowerDoRef != NULL) {
             ObDereferenceObject(DevExt->LowerDoRef);
             DevExt->LowerDoRef = NULL;
