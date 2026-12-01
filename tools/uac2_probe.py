@@ -310,6 +310,8 @@ def classify_porting_compatibility(cfg: ParsedUac2Config, speed: str) -> dict[st
     has_feedback_ep = False
     has_playback_ep = False
     has_capture_ep = False
+    missing_pb_as_general = False
+    missing_cap_as_general = False
 
     for iface in cfg.interfaces:
         if iface["class"] != 0x01 or iface["subclass"] != 0x02 or iface["alt"] <= 0:
@@ -328,6 +330,8 @@ def classify_porting_compatibility(cfg: ParsedUac2Config, speed: str) -> dict[st
             if (addr & 0x80) == 0:
                 has_playback_ep = True
                 out_sync_types.append(_ISOC_SYNC_MAP[(bm_attr >> 2) & 0x03])
+                if as_gen is None or nch == 0:
+                    missing_pb_as_general = True
                 playback_channels = max(playback_channels, nch)
             else:
                 usage = bm_attr & 0x30
@@ -335,6 +339,8 @@ def classify_porting_compatibility(cfg: ParsedUac2Config, speed: str) -> dict[st
                     has_feedback_ep = True
                 elif usage == 0x00:
                     has_capture_ep = True
+                    if as_gen is None or nch == 0:
+                        missing_cap_as_general = True
                     capture_channels = max(capture_channels, nch)
 
     if not out_sync_types:
@@ -344,6 +350,10 @@ def classify_porting_compatibility(cfg: ParsedUac2Config, speed: str) -> dict[st
     else:
         out_sync_type = next((s for s in out_sync_types if s != "Synchronous"), out_sync_types[0])
 
+    if has_playback_ep and missing_pb_as_general:
+        reasons.append("Playback streaming interface missing AS_GENERAL channel descriptor")
+    if has_capture_ep and missing_cap_as_general:
+        reasons.append("Capture streaming interface missing AS_GENERAL channel descriptor")
     if not has_playback_ep:
         reasons.append("Missing UAC2 playback isochronous OUT endpoint")
     elif out_sync_type != "Synchronous":
@@ -728,6 +738,31 @@ def _raw_config_has_audio_interface(cfg_raw: bytes) -> bool:
     return False
 
 
+def _make_parse_error_compat(exc: Uac2ParseError, speed: str) -> dict[str, Any]:
+    """Build an incompatible compatibility summary when UAC2 descriptor parsing fails."""
+    return {
+        "verdict": "incompatible",
+        "reasons": [f"Non-UAC2 or malformed audio descriptor: {exc}"],
+        "speed": speed,
+        "ac_bcd_adc": 0,
+        "playback_channels": 0,
+        "capture_channels": 0,
+        "out_sync_type": "None",
+        "has_feedback_ep": False,
+    }
+
+
+def _parse_live_usb_config(
+    cfg_raw: bytes, speed: str
+) -> tuple[ParsedUac2Config | None, list[str], dict[str, Any]]:
+    """Parse a USB config descriptor, converting Uac2ParseError into an incompatible result."""
+    try:
+        parsed = parse_uac2_config_descriptor(cfg_raw)
+    except Uac2ParseError as exc:
+        return None, [str(exc)], _make_parse_error_compat(exc, speed)
+    return parsed, validate_ds_orca_topology(parsed), classify_porting_compatibility(parsed, speed)
+
+
 def list_usb_audio_devices() -> list[dict[str, Any]]:
     """Enumerate connected USB devices exposing at least one Audio class (0x01) interface."""
     devices: list[dict[str, Any]] = []
@@ -745,16 +780,7 @@ def list_usb_audio_devices() -> list[dict[str, Any]]:
             except Uac2ParseError as exc:
                 if not _raw_config_has_audio_interface(cfg_raw):
                     continue
-                compat = {
-                    "verdict": "incompatible",
-                    "reasons": [f"Non-UAC2 or malformed audio descriptor: {exc}"],
-                    "speed": speed,
-                    "ac_bcd_adc": 0,
-                    "playback_channels": 0,
-                    "capture_channels": 0,
-                    "out_sync_type": "None",
-                    "has_feedback_ep": False,
-                }
+                compat = _make_parse_error_compat(exc, speed)
                 bcd_adc = 0
             else:
                 if not any(iface["class"] == 0x01 for iface in parsed.interfaces):
@@ -797,9 +823,7 @@ def probe_live_usb_descriptors(vid: int = TARGET_VID, pid: int = TARGET_PID) -> 
             cfg_raw = _read_usb_config_raw(k32, h_hub, port)
             strings = _read_usb_strings(k32, h_hub, port, range(1, 20))
             speed = _USB_SPEED_MAP.get(conn.Speed, f"Unknown({conn.Speed})")
-            parsed = parse_uac2_config_descriptor(cfg_raw)
-            topo_errors = validate_ds_orca_topology(parsed)
-            compat = classify_porting_compatibility(parsed, speed)
+            parsed, topo_errors, compat = _parse_live_usb_config(cfg_raw, speed)
             return {
                 "hub_path": hub_path,
                 "hub_instance": hub_inst,
@@ -2082,6 +2106,34 @@ class Uac2ProbeSelfTests(unittest.TestCase):
         self.assertEqual(res_uac1["verdict"], "incompatible")
         self.assertTrue(any("UAC" in r or "0x0200" in r for r in res_uac1["reasons"]))
 
+    def test_classify_compat_rejects_missing_as_general(self) -> None:
+        parsed = parse_uac2_config_descriptor(_build_synthetic_valid_uac2_blob())
+        for iface in parsed.interfaces:
+            if iface["if_num"] in (1, 2) and iface["alt"] > 0:
+                iface["as_general"] = None
+        res = classify_porting_compatibility(parsed, "HighSpeed")
+        self.assertEqual(res["verdict"], "incompatible")
+        self.assertEqual(res["playback_channels"], 0)
+        self.assertEqual(res["capture_channels"], 0)
+        self.assertTrue(any("AS_GENERAL" in r for r in res["reasons"]))
+
+    def test_uac1_mixer_unit_parse_error_converts_to_incompatible(self) -> None:
+        if_0 = struct.pack("<BBBBBBBBB", 9, 0x04, 0, 0, 0, 0x01, 0x01, 0x00, 0)
+        ac_hdr = struct.pack("<BBBHBHB", 9, 0x24, 0x01, 0x0100, 0x00, 9 + 13, 0x00)
+        # UAC 1.0 2-input Mixer Unit is 13 bytes, whereas UAC 2.0 requires >= 5 + 2 + 8 = 15 bytes
+        uac1_mixer = struct.pack("<BBBBBBBBBBBBB", 13, 0x24, 0x04, 0x12, 2, 0x01, 0x02, 2, 0x03, 0x00, 0x00, 0x00, 0x00)
+        body = if_0 + ac_hdr + uac1_mixer
+        cfg = struct.pack("<BBHBBBBB", 9, 0x02, 9 + len(body), 1, 1, 0, 0x80, 50) + body
+
+        with self.assertRaises(Uac2ParseError):
+            parse_uac2_config_descriptor(cfg)
+
+        parsed, topo_errors, compat = _parse_live_usb_config(cfg, "HighSpeed")
+        self.assertIsNone(parsed)
+        self.assertEqual(len(topo_errors), 1)
+        self.assertEqual(compat["verdict"], "incompatible")
+        self.assertTrue(any("Non-UAC2 or malformed audio descriptor" in r for r in compat["reasons"]))
+
 
 def run_self_tests() -> int:
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Uac2ProbeSelfTests)
@@ -2097,13 +2149,13 @@ def main() -> int:
         "--vid",
         type=parse_usb_id,
         default=TARGET_VID,
-        help=f"Target USB Vendor ID in hex or decimal (default: 0x{TARGET_VID:04X})",
+        help=f"Target USB Vendor ID in hex or decimal (4-digit values treated as hex; default: 0x{TARGET_VID:04X})",
     )
     parser.add_argument(
         "--pid",
         type=parse_usb_id,
         default=TARGET_PID,
-        help=f"Target USB Product ID in hex or decimal (default: 0x{TARGET_PID:04X})",
+        help=f"Target USB Product ID in hex or decimal (4-digit values treated as hex; default: 0x{TARGET_PID:04X})",
     )
     parser.add_argument(
         "--check-compat",
@@ -2161,6 +2213,15 @@ def main() -> int:
             f"({usb_info['speed']}), cfg={len(usb_info['config_raw'])}B, "
             f"compat={compat['verdict']}, topo_errors={usb_info['topology_errors']}"
         )
+        if usb_info["parsed"] is None:
+            print(
+                f"ERROR: Device VID_{args.vid:04X}&PID_{args.pid:04X} has non-UAC2 or malformed descriptors "
+                f"(verdict={compat['verdict']}):",
+                file=sys.stderr,
+            )
+            for reason in compat["reasons"]:
+                print(f"  - {reason}", file=sys.stderr)
+            return 2
         print("[2/4] Probing KS filter properties on usbaudio2.sys...")
         ks_info = probe_ks_properties(f"VID_{args.vid:04X}&PID_{args.pid:04X}")
         print(f"      Found {len(ks_info)} KS filter(s)")

@@ -48,10 +48,9 @@ You are porting the `ds-orca-mk3-driver` Windows WDM/WaveRT + ASIO 2.3 + tray co
    ```
 2. Show me the detected USB Audio devices and ask me to confirm which entry (`VID:PID`) is my target interface.
    - If my target interface does not appear, **STOP** and ask me to plug it in and verify it is visible in Windows Device Manager before continuing.
-3. Once I confirm the target `VID` and `PID`, run the compatibility gate and capture a live recon report (replace `<VID>`, `<PID>`, and `<model>`):
+3. Once I confirm the target `VID` and `PID`, run the compatibility gate (replace `<VID>` and `<PID>`, e.g., `0x0D8C` and `0x0270`):
    ```powershell
-   python tools/uac2_probe.py --vid 0x<VID> --pid 0x<PID> --check-compat
-   python tools/uac2_probe.py --vid 0x<VID> --pid 0x<PID> --report docs/recon-<model>.md
+   python tools/uac2_probe.py --vid <VID> --pid <PID> --check-compat
    ```
 4. **Hard-Stop Compatibility Gate:**
    Check the `verdict` printed by `--check-compat`:
@@ -64,7 +63,12 @@ You are porting the `ds-orca-mk3-driver` Windows WDM/WaveRT + ASIO 2.3 + tray co
      - Do **not** edit any source, INF, or build files.
      - Output a clear **Incompatibility Report** containing the exact probed device summary (`VID`/`PID`, product string, `speed`, `bcdADC`, `PB`/`CAP` channel counts, `OUT_sync`, `feedback`), the exact rejection `reasons` from `tools/uac2_probe.py --check-compat`, and a concise explanation of why this architecture does not fit (specifically: `core/cadence.c` drives High-Speed 125 us Synchronous Isoch OUT via microframe cadence without a feedback-endpoint rate-control loop, and `core/uac2_desc.c` / `driver/usb_uac2.c` require UAC 2.0 `ac_bcd_adc == 0x0200` and High-Speed isochronous pipes).
 5. **Proceed Gate:**
-   - Only proceed to Phase 2 if `verdict` is `compatible_same` or `compatible_extra_channels` (High-Speed USB 2.0, UAC 2.0 `bcdADC=0x0200`, Synchronous Isoch OUT with `feedback=False`, and capture Isoch IN present).
+   - Only proceed if `verdict` is `compatible_same` or `compatible_extra_channels` (High-Speed USB 2.0, UAC 2.0 `bcdADC=0x0200`, Synchronous Isoch OUT with `feedback=False`, and capture Isoch IN present).
+   - Once `--check-compat` passes, capture the live recon report (replace `<VID>`, `<PID>`, and `<model>`):
+     ```powershell
+     python tools/uac2_probe.py --vid <VID> --pid <PID> --report docs/recon-<model>.md
+     ```
+     Then proceed to Phase 2.
 
 ---
 
@@ -83,10 +87,10 @@ Then follow the matching path below and inspect `docs/recon-<model>.md` before e
   - Once built and human-verified on the physical hardware, I can contribute `docs/recon-<model>.md` and the new hardware ID (`USB\VID_<VID>&PID_<PID>&MI_<IF>`) in `pkg/ds_orca_uac2.inf` (`[DsOrca.NTamd64]`) via a GitHub PR or issue on `ds-orca-mk3-driver`.
 - **If building a standalone driver (must coexist safely with DS-ORCA MK3):**
   Never reuse DS-ORCA MK3's identifiers. Generate fresh UUIDs and rename every collision-prone identifier:
-  1. `shared/dsorca_ioctl.h`: Generate fresh `GUID_DEVINTERFACE_DSORCA_ASIO` and `GUID_DEVINTERFACE_DSORCA_CONTROL` GUIDs, and bump/set `DSORCA_DRIVER_VERSION_PACKED` (update matching GUID assertions in `tests/test_core.c`).
-  2. `shared/dsorca_panel_ipc.h` & `panel/ds_orca_panel.cpp`: Rename `DSORCA_PANEL_WND_CLASS`, `DSORCA_PANEL_REG_PATH`, `DSORCA_ASIO_REG_PATH`, `DSORCA_CONFIG_CHANGED_EVENT`, `DSORCA_WM_SHOW_PANEL_MSG`, `kSingleInstanceMutex`, and `kExitPanelMsgName`.
-  3. `asio/ds_orca_asio.cpp` (plus `asio/control_panel.cpp`, `asio/control_panel.rc`, and `tests/asio_host_test.cpp`): Generate a fresh ASIO COM CLSID (`CLSID_DsOrcaAsio`, `kClsidString`, `kClsidRegKey`, `kInprocRegKey`), and rename `kAsioRegKey` and `kDriverName` (and channel label strings in `getChannelInfo`).
-  4. `pkg/ds_orca_uac2.inf`, `pkg/install.bat`, `pkg/uninstall.bat`: Update the hardware ID (`USB\VID_<VID>&PID_<PID>&MI_<IF>`), service name (`AddService`), `ServiceBinary`, `CatalogFile`, `[SourceDisksFiles]`, `[Strings]`, `DriverVer`, and panel install/registry paths (`DS-ORCA MK3` / `HKLM\Software\DS-ORCA-MK3`).
+  1. `shared/dsorca_ioctl.h`: Generate fresh `GUID_DEVINTERFACE_DSORCA_ASIO` and `GUID_DEVINTERFACE_DSORCA_CONTROL` GUIDs, and bump/set `DSORCA_DRIVER_VERSION_PACKED` (update matching GUID assertions in `tests/test_core.c` and the hardcoded version literal in `driver/asio_iface.cpp`).
+  2. `shared/dsorca_panel_ipc.h`, `panel/ds_orca_panel.cpp`, `panel/volume_endpoint.cpp`, `panel/panel_backend.cpp`, & `panel/panel_ui.cpp`: Rename `DSORCA_PANEL_WND_CLASS`, `DSORCA_PANEL_REG_PATH`, `DSORCA_ASIO_REG_PATH`, `DSORCA_CONFIG_CHANGED_EVENT`, `DSORCA_WM_SHOW_PANEL_MSG`, `kSingleInstanceMutex`, `kExitPanelMsgName`, the `L"DS-ORCA MK3"` endpoint friendly-name match in `panel/volume_endpoint.cpp`, the tray/status strings in `panel/panel_backend.cpp`, and the title/about/version/fallback strings in `panel/panel_ui.cpp`.
+  3. `asio/ds_orca_asio.cpp` (plus `asio/control_panel.cpp`, `asio/control_panel.rc`, and `tests/asio_host_test.cpp`): Generate a fresh ASIO COM CLSID (`CLSID_DsOrcaAsio`, `kClsidString`, `kClsidRegKey`, `kInprocRegKey`), and rename `kAsioRegKey`, `kDriverName`, `DllRegisterServer` `L"DS-ORCA MK3"` description strings, and channel label strings in `getChannelInfo`.
+  4. `pkg/ds_orca_uac2.inf`, `pkg/install.bat`, `pkg/uninstall.bat`: Update the hardware ID (`USB\VID_<VID>&PID_<PID>&MI_<IF>`), service name (`AddService`), `ServiceBinary`, `CatalogFile`, `[SourceDisksFiles]`, `[Strings]`, `DriverVer`, binary/cert/INF filenames, and panel install/registry/autostart paths (`DS-ORCA MK3`, `HKLM\Software\DS-ORCA-MK3`, and `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` `"DS-ORCA MK3 Control Panel"` autostart value).
   5. `driver/build_driver.cmd`, `driver/ds_orca_uac2.vcxproj`, `asio/build_asio.cmd`, `asio/ds_orca_asio.vcxproj`, `panel/build_panel.cmd`, and `scripts/build_dist.ps1`: Rename output binaries (`.sys`, `64.dll`, `32.dll`, `.exe`, `.cat`), `dist\<slug>-driver\`, and test-signing cert subject/filenames (`$TestCertSubject`, `build\cert\...`).
 
 ### Path B — `compatible_extra_channels` (>2 in or >2 out, Sync-OUT UAC 2.0)
