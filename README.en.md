@@ -147,6 +147,23 @@ powershell -ExecutionPolicy Bypass -File scripts\build_dist.ps1
 
 ---
 
+## Porting to Another Audio Interface (AI Agent Prompt)
+
+Want to adapt this driver stack for another USB audio interface using an AI coding agent (Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, etc.)? See [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md) and [`AGENTS.md`](AGENTS.md).
+
+- **Prerequisites:** Your target audio interface **must be physically plugged in** to the Windows PC during porting, with Python 3, the local WDK/MSVC toolchain (`10.0.26100.0` + MSVC), and Windows Test-Signing (`bcdedit /set testsigning on`) ready for final hardware verification.
+- **Compatibility at a glance:** Built for **USB 2.0 High-Speed UAC 2.0 Synchronous-OUT** interfaces (including models with extra channels). The live `tools/uac2_probe.py --check-compat` gate automatically **stops** for **UAC 1.0**, non-High-Speed USB, or **Asynchronous-OUT with an explicit feedback endpoint** devices so an AI agent will not force an incompatible architecture.
+- **Contributing back:** If your interface behaves identically to DS-ORCA MK3 (`compatible_same`) and passes physical DAW/hardware verification, you are welcome to contribute its `docs/recon-<model>.md` report and INF hardware ID back to this repository via PR or issue.
+
+Quick starter prompt (or copy the full prompt from [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md)):
+
+```text
+Read AGENTS.md and follow docs/PORTING_PROMPT.md step by step to port this driver stack to my connected USB audio interface.
+Confirm my hardware is plugged in first, run tools/uac2_probe.py to check UAC 2.0 Synchronous-OUT compatibility, and stop immediately if incompatible.
+```
+
+---
+
 ## Support This Project
 
 If this driver helps your studio or home-recording setup, consider supporting ongoing maintenance and stability improvements via Saweria:

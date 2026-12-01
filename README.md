@@ -111,6 +111,23 @@ Lihat [README.en.md](README.en.md) untuk dokumentasi arsitektur teknis lengkap d
 
 ---
 
+## Porting ke Audio Interface Lain (dengan AI Agent)
+
+Ingin mem-porting driver ini untuk *audio interface* USB lain menggunakan *AI coding agent* (Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, dll.)? Gunakan panduan di [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md) dan [`AGENTS.md`](AGENTS.md).
+
+- **Prasyarat:** *Audio interface* target **wajib terpasang secara fisik** ke PC Windows saat proses porting berlangsung, bersama Python 3, *toolchain* lokal WDK/MSVC (`10.0.26100.0` + MSVC), serta Windows Test-Signing (`bcdedit /set testsigning on`) untuk verifikasi akhir di perangkat asli.
+- **Ringkasan kompatibilitas:** Cocok untuk *interface* **USB 2.0 High-Speed UAC 2.0 Synchronous-OUT** (termasuk model dengan jumlah *channel* lebih banyak). Tahap pemeriksaan langsung `tools/uac2_probe.py --check-compat` akan **otomatis berhenti** jika perangkat memakai **UAC 1.0**, bukan USB High-Speed, atau **Asynchronous-OUT dengan *feedback endpoint*** agar AI agent tidak memaksakan arsitektur yang tidak cocok.
+- **Kontribusi ke repository:** Jika perangkat hasil porting berperilaku identik dengan DS-ORCA MK3 (`compatible_same`) dan sudah lolos uji langsung di DAW, kamu dipersilakan mengirim laporan *recon* (`docs/recon-<model>.md`) dan *hardware ID* INF-nya kembali ke repository ini lewat PR atau issue.
+
+Prompt pembuka singkat (atau salin prompt lengkapnya dari [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md)):
+
+```text
+Baca AGENTS.md dan ikuti docs/PORTING_PROMPT.md langkah demi langkah untuk mem-porting driver ini ke audio interface USB saya yang terpasang.
+Pastikan hardware sudah dicolokkan dulu, jalankan tools/uac2_probe.py untuk cek kompatibilitas UAC 2.0 Synchronous-OUT, dan langsung berhenti jika tidak kompatibel.
+```
+
+---
+
 ## Dukung Proyek Ini
 
 Kalau driver ini membantu kerjaan rekaman atau *mixing* kamu, kamu bisa ikut mendukung pengembangan, *maintenance*, dan peningkatan stabilitas driver ini lewat Saweria:
