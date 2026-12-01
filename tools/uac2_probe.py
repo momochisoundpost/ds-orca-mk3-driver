@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""DS-ORCA MK3 (USB\\VID_0D8C&PID_0270&REV_0104) UAC2 hardware recon and descriptor probe.
+"""DS-ORCA MK3 (USB\\VID_0D8C&PID_0270&REV_0104) & generic UAC2 hardware recon and descriptor probe.
 
 Supports:
   --self-test           Run unit tests on the UAC2 descriptor parser and topology validator.
+  --list                Enumerate connected USB Audio devices and their porting compatibility.
+  --vid ID              Target USB Vendor ID (hex or decimal, default: 0x0D8C).
+  --pid ID              Target USB Product ID (hex or decimal, default: 0x0270).
+  --check-compat        Run the UAC2 porting compatibility gate for --vid/--pid.
   --report PATH         Run live non-destructive USB/WASAPI/KS recon and write Markdown report.
   --drift-seconds N     Duration for simultaneous playback/capture clock drift test (default: 15).
   --winusb              Attempt direct WinUSB UAC2 class control transfers (e.g., inside VM).
@@ -11,6 +15,7 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 from ctypes import wintypes
 import dataclasses
@@ -269,6 +274,104 @@ def validate_ds_orca_topology(cfg: ParsedUac2Config) -> list[str]:
         errors.append(f"EP 0x84 mismatch: {ep_84}")
 
     return errors
+
+
+def parse_usb_id(raw: str) -> int:
+    """Parse a USB VID/PID from hex (0x..., a-f, or 4 hex digits) or decimal into 0..0xFFFF."""
+    s = raw.strip()
+    if not s:
+        raise argparse.ArgumentTypeError("USB ID must not be empty")
+    is_four_hex = len(s) == 4 and all(c in "0123456789abcdefABCDEF" for c in s)
+    has_hex_chars = s.lower().startswith("0x") or any(c in "abcdefABCDEF" for c in s)
+    base = 16 if (has_hex_chars or is_four_hex) else 10
+    try:
+        val = int(s, base)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Invalid USB ID {raw!r}: {exc}") from exc
+    if not (0 <= val <= 0xFFFF):
+        raise argparse.ArgumentTypeError(f"USB ID {raw!r} out of range 0x0000..0xFFFF")
+    return val
+
+
+_ISOC_SYNC_MAP = {0: "None", 1: "Asynchronous", 2: "Adaptive", 3: "Synchronous"}
+
+
+def classify_porting_compatibility(cfg: ParsedUac2Config, speed: str) -> dict[str, Any]:
+    """Evaluate whether a parsed USB Audio configuration matches this driver's UAC2 porting envelope."""
+    reasons: list[str] = []
+    if speed != "HighSpeed":
+        reasons.append(f"Expected USB HighSpeed, got {speed}")
+    if cfg.ac_bcd_adc != 0x0200:
+        reasons.append(f"Expected UAC 2.0 (bcdADC=0x0200), got 0x{cfg.ac_bcd_adc:04X}")
+
+    playback_channels = 0
+    capture_channels = 0
+    out_sync_types: list[str] = []
+    has_feedback_ep = False
+    has_playback_ep = False
+    has_capture_ep = False
+
+    for iface in cfg.interfaces:
+        if iface["class"] != 0x01 or iface["subclass"] != 0x02 or iface["alt"] <= 0:
+            continue
+        if_num, alt = iface["if_num"], iface["alt"]
+        as_gen = iface.get("as_general")
+        nch = as_gen["bNrChannels"] if as_gen else 0
+        isoch_eps = [
+            ep for ep in cfg.endpoints
+            if ep["if_num"] == if_num and ep["alt"] == alt and (ep["bmAttributes"] & 0x03) == 0x01
+        ]
+        iface_has_out = any((ep["address"] & 0x80) == 0 for ep in isoch_eps)
+        for ep in isoch_eps:
+            addr = ep["address"]
+            bm_attr = ep["bmAttributes"]
+            if (addr & 0x80) == 0:
+                has_playback_ep = True
+                out_sync_types.append(_ISOC_SYNC_MAP[(bm_attr >> 2) & 0x03])
+                playback_channels = max(playback_channels, nch)
+            else:
+                usage = bm_attr & 0x30
+                if usage == 0x10 and iface_has_out:
+                    has_feedback_ep = True
+                elif usage == 0x00:
+                    has_capture_ep = True
+                    capture_channels = max(capture_channels, nch)
+
+    if not out_sync_types:
+        out_sync_type = "None"
+    elif len(set(out_sync_types)) == 1:
+        out_sync_type = out_sync_types[0]
+    else:
+        out_sync_type = next((s for s in out_sync_types if s != "Synchronous"), out_sync_types[0])
+
+    if not has_playback_ep:
+        reasons.append("Missing UAC2 playback isochronous OUT endpoint")
+    elif out_sync_type != "Synchronous":
+        reasons.append(
+            f"Playback OUT endpoint synchronization is {out_sync_type} (expected Synchronous)"
+        )
+    if has_feedback_ep:
+        reasons.append("Playback interface exposes an explicit feedback IN endpoint (unsupported)")
+    if not has_capture_ep:
+        reasons.append("Missing UAC2 capture isochronous IN endpoint")
+
+    if reasons:
+        verdict = "incompatible"
+    elif playback_channels > 2 or capture_channels > 2:
+        verdict = "compatible_extra_channels"
+    else:
+        verdict = "compatible_same"
+
+    return {
+        "verdict": verdict,
+        "reasons": reasons,
+        "speed": speed,
+        "ac_bcd_adc": cfg.ac_bcd_adc,
+        "playback_channels": playback_channels,
+        "capture_channels": capture_channels,
+        "out_sync_type": out_sync_type,
+        "has_feedback_ep": has_feedback_ep,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -539,8 +642,11 @@ def _hub_get_descriptor(k32: Any, h_hub: int, port: int, desc_type: int, desc_id
     return buf.raw[hdr_size : ret.value]
 
 
-def probe_live_usb_descriptors(vid: int = TARGET_VID, pid: int = TARGET_PID) -> dict[str, Any]:
-    """Scan all Windows USB hubs and retrieve Device, Config, and String descriptors."""
+_USB_SPEED_MAP = {0: "LowSpeed", 1: "FullSpeed", 2: "HighSpeed", 3: "SuperSpeed"}
+
+
+def _iter_connected_usb_ports() -> Any:
+    """Yield (k32, hub_path, hub_inst, h_hub, port, conn) for connected USB hub ports."""
     k32, _ = _setup_win32_apis()
     hubs = enum_device_interfaces(GUID_DEVINTERFACE_USB_HUB)
     for hub_path, hub_inst in hubs:
@@ -571,61 +677,155 @@ def probe_live_usb_descriptors(vid: int = TARGET_VID, pid: int = TARGET_PID) -> 
                     conn_buf, len(conn_buf), conn_buf, len(conn_buf), ctypes.byref(ret), None,
                 ):
                     continue
-                dd = conn.DeviceDescriptor
-                if conn.ConnectionStatus != 1 or dd.idVendor != vid or dd.idProduct != pid:
+                if conn.ConnectionStatus != 1:
                     continue
+                yield k32, hub_path, hub_inst, h_hub, port, conn
+        finally:
+            k32.CloseHandle(h_hub)
 
-                dev_desc_raw = _hub_get_descriptor(k32, h_hub, port, 0x01, 0, 0, 18) or bytes(dd)
-                cfg_hdr = _hub_get_descriptor(k32, h_hub, port, 0x02, 0, 0, 9)
-                if not cfg_hdr or len(cfg_hdr) < 4:
-                    raise RuntimeError("Failed to read USB configuration descriptor header from hub")
-                total_len = struct.unpack_from("<H", cfg_hdr, 2)[0]
-                cfg_raw = _hub_get_descriptor(k32, h_hub, port, 0x02, 0, 0, total_len)
-                if not cfg_raw or len(cfg_raw) != total_len:
-                    raise RuntimeError(f"Expected {total_len}-byte config descriptor, got {len(cfg_raw or b'')}")
 
-                strings: dict[int, str] = {}
-                lang_id = 0x0409
-                lang_raw = _hub_get_descriptor(k32, h_hub, port, 0x03, 0, 0, 64)
-                if lang_raw and len(lang_raw) >= 4:
-                    lang_id = struct.unpack_from("<H", lang_raw, 2)[0]
-                for idx in range(1, 20):
-                    s_raw = _hub_get_descriptor(k32, h_hub, port, 0x03, idx, lang_id, 255)
-                    if s_raw and len(s_raw) >= 2 and s_raw[1] == 0x03:
-                        s_len = min(s_raw[0], len(s_raw))
-                        if s_len > 2:
-                            strings[idx] = s_raw[2:s_len].decode("utf-16-le", errors="replace")
+def _read_usb_config_raw(k32: Any, h_hub: int, port: int) -> bytes:
+    """Read the full USB Configuration Descriptor 0 from a hub port."""
+    cfg_hdr = _hub_get_descriptor(k32, h_hub, port, 0x02, 0, 0, 9)
+    if not cfg_hdr or len(cfg_hdr) < 4:
+        raise RuntimeError("Failed to read USB configuration descriptor header from hub")
+    total_len = struct.unpack_from("<H", cfg_hdr, 2)[0]
+    cfg_raw = _hub_get_descriptor(k32, h_hub, port, 0x02, 0, 0, total_len)
+    if not cfg_raw or len(cfg_raw) != total_len:
+        raise RuntimeError(f"Expected {total_len}-byte config descriptor, got {len(cfg_raw or b'')}")
+    return cfg_raw
 
-                speed_map = {0: "LowSpeed", 1: "FullSpeed", 2: "HighSpeed", 3: "SuperSpeed"}
+
+def _read_usb_strings(k32: Any, h_hub: int, port: int, indices: Any) -> dict[int, str]:
+    """Read USB string descriptors for the requested non-zero indices."""
+    strings: dict[int, str] = {}
+    wanted = sorted({idx for idx in indices if idx > 0})
+    if not wanted:
+        return strings
+    lang_id = 0x0409
+    lang_raw = _hub_get_descriptor(k32, h_hub, port, 0x03, 0, 0, 64)
+    if lang_raw and len(lang_raw) >= 4:
+        lang_id = struct.unpack_from("<H", lang_raw, 2)[0]
+    for idx in wanted:
+        s_raw = _hub_get_descriptor(k32, h_hub, port, 0x03, idx, lang_id, 255)
+        if s_raw and len(s_raw) >= 2 and s_raw[1] == 0x03:
+            s_len = min(s_raw[0], len(s_raw))
+            if s_len > 2:
+                strings[idx] = s_raw[2:s_len].decode("utf-16-le", errors="replace")
+    return strings
+
+
+def _raw_config_has_audio_interface(cfg_raw: bytes) -> bool:
+    """Return True if any interface descriptor in cfg_raw has bInterfaceClass == 0x01 (Audio)."""
+    offset = cfg_raw[0] if cfg_raw else 0
+    while offset < len(cfg_raw):
+        d_len = cfg_raw[offset]
+        if d_len < 2 or offset + d_len > len(cfg_raw):
+            break
+        if cfg_raw[offset + 1] == 0x04 and d_len >= 9 and cfg_raw[offset + 5] == 0x01:
+            return True
+        offset += d_len
+    return False
+
+
+def list_usb_audio_devices() -> list[dict[str, Any]]:
+    """Enumerate connected USB devices exposing at least one Audio class (0x01) interface."""
+    devices: list[dict[str, Any]] = []
+    with contextlib.closing(_iter_connected_usb_ports()) as ports:
+        for k32, hub_path, hub_inst, h_hub, port, conn in ports:
+            if conn.DeviceIsHub:
+                continue
+            try:
+                cfg_raw = _read_usb_config_raw(k32, h_hub, port)
+            except RuntimeError:
+                continue
+            speed = _USB_SPEED_MAP.get(conn.Speed, f"Unknown({conn.Speed})")
+            try:
                 parsed = parse_uac2_config_descriptor(cfg_raw)
-                topo_errors = validate_ds_orca_topology(parsed)
-                return {
+            except Uac2ParseError as exc:
+                if not _raw_config_has_audio_interface(cfg_raw):
+                    continue
+                compat = {
+                    "verdict": "incompatible",
+                    "reasons": [f"Non-UAC2 or malformed audio descriptor: {exc}"],
+                    "speed": speed,
+                    "ac_bcd_adc": 0,
+                    "playback_channels": 0,
+                    "capture_channels": 0,
+                    "out_sync_type": "None",
+                    "has_feedback_ep": False,
+                }
+                bcd_adc = 0
+            else:
+                if not any(iface["class"] == 0x01 for iface in parsed.interfaces):
+                    continue
+                compat = classify_porting_compatibility(parsed, speed)
+                bcd_adc = parsed.ac_bcd_adc
+
+            dd = conn.DeviceDescriptor
+            strings = _read_usb_strings(k32, h_hub, port, (dd.iManufacturer, dd.iProduct, dd.iSerialNumber))
+            devices.append(
+                {
+                    "vid": dd.idVendor,
+                    "pid": dd.idProduct,
+                    "vid_hex": f"0x{dd.idVendor:04X}",
+                    "pid_hex": f"0x{dd.idProduct:04X}",
+                    "bcd_device": f"0x{dd.bcdDevice:04X}",
+                    "speed": speed,
                     "hub_path": hub_path,
                     "hub_instance": hub_inst,
                     "port": port,
-                    "speed": speed_map.get(conn.Speed, f"Unknown({conn.Speed})"),
-                    "device_address": conn.DeviceAddress,
-                    "device_descriptor": {
-                        "bcdUSB": f"0x{dd.bcdUSB:04X}",
-                        "bDeviceClass": f"0x{dd.bDeviceClass:02X}",
-                        "bDeviceSubClass": f"0x{dd.bDeviceSubClass:02X}",
-                        "bDeviceProtocol": f"0x{dd.bDeviceProtocol:02X}",
-                        "bMaxPacketSize0": dd.bMaxPacketSize0,
-                        "idVendor": f"0x{dd.idVendor:04X}",
-                        "idProduct": f"0x{dd.idProduct:04X}",
-                        "bcdDevice": f"0x{dd.bcdDevice:04X}",
-                        "iManufacturer": dd.iManufacturer,
-                        "iProduct": dd.iProduct,
-                        "iSerialNumber": dd.iSerialNumber,
-                        "raw_hex": dev_desc_raw.hex(),
-                    },
-                    "config_raw": cfg_raw,
-                    "parsed": parsed,
-                    "topology_errors": topo_errors,
-                    "strings": strings,
+                    "manufacturer": strings.get(dd.iManufacturer, ""),
+                    "product": strings.get(dd.iProduct, ""),
+                    "serial": strings.get(dd.iSerialNumber, ""),
+                    "bcd_adc": bcd_adc,
+                    "compatibility": compat,
                 }
-        finally:
-            k32.CloseHandle(h_hub)
+            )
+    return devices
+
+
+def probe_live_usb_descriptors(vid: int = TARGET_VID, pid: int = TARGET_PID) -> dict[str, Any]:
+    """Scan all Windows USB hubs and retrieve Device, Config, and String descriptors."""
+    with contextlib.closing(_iter_connected_usb_ports()) as ports:
+        for k32, hub_path, hub_inst, h_hub, port, conn in ports:
+            dd = conn.DeviceDescriptor
+            if dd.idVendor != vid or dd.idProduct != pid:
+                continue
+
+            dev_desc_raw = _hub_get_descriptor(k32, h_hub, port, 0x01, 0, 0, 18) or bytes(dd)
+            cfg_raw = _read_usb_config_raw(k32, h_hub, port)
+            strings = _read_usb_strings(k32, h_hub, port, range(1, 20))
+            speed = _USB_SPEED_MAP.get(conn.Speed, f"Unknown({conn.Speed})")
+            parsed = parse_uac2_config_descriptor(cfg_raw)
+            topo_errors = validate_ds_orca_topology(parsed)
+            compat = classify_porting_compatibility(parsed, speed)
+            return {
+                "hub_path": hub_path,
+                "hub_instance": hub_inst,
+                "port": port,
+                "speed": speed,
+                "device_address": conn.DeviceAddress,
+                "device_descriptor": {
+                    "bcdUSB": f"0x{dd.bcdUSB:04X}",
+                    "bDeviceClass": f"0x{dd.bDeviceClass:02X}",
+                    "bDeviceSubClass": f"0x{dd.bDeviceSubClass:02X}",
+                    "bDeviceProtocol": f"0x{dd.bDeviceProtocol:02X}",
+                    "bMaxPacketSize0": dd.bMaxPacketSize0,
+                    "idVendor": f"0x{dd.idVendor:04X}",
+                    "idProduct": f"0x{dd.idProduct:04X}",
+                    "bcdDevice": f"0x{dd.bcdDevice:04X}",
+                    "iManufacturer": dd.iManufacturer,
+                    "iProduct": dd.iProduct,
+                    "iSerialNumber": dd.iSerialNumber,
+                    "raw_hex": dev_desc_raw.hex(),
+                },
+                "config_raw": cfg_raw,
+                "parsed": parsed,
+                "topology_errors": topo_errors,
+                "compatibility": compat,
+                "strings": strings,
+            }
     raise RuntimeError(f"USB device VID_{vid:04X}&PID_{pid:04X} not found on any connected USB hub port")
 
 
@@ -1052,8 +1252,9 @@ def _query_endpoint_volume(dev_ptr: ctypes.c_void_p) -> dict[str, Any]:
         _com_release(epv_ptr)
 
 
-def probe_wasapi_and_drift(drift_seconds: float = 15.0) -> dict[str, Any]:
+def probe_wasapi_and_drift(drift_seconds: float = 15.0, endpoint_substr: str | None = None) -> dict[str, Any]:
     """Probe WASAPI formats, rate-switch latency, and simultaneous playback/capture clock drift."""
+    substr = endpoint_substr or "DS-ORCA MK3"
     ole32 = ctypes.WinDLL("ole32")
     hr_init = ole32.CoInitializeEx(None, COINIT_MULTITHREADED)
     must_uninit = hr_init in (0, 1)
@@ -1066,8 +1267,8 @@ def probe_wasapi_and_drift(drift_seconds: float = 15.0) -> dict[str, Any]:
         if hr != 0:
             raise OSError(f"CoCreateInstance(MMDeviceEnumerator) failed: 0x{hr & 0xFFFFFFFF:08X}")
 
-        pb_dev, pb_name, pb_dev_fmt = _find_wasapi_endpoint(enum_ptr, eRender, "DS-ORCA MK3")
-        cap_dev, cap_name, cap_dev_fmt = _find_wasapi_endpoint(enum_ptr, eCapture, "DS-ORCA MK3")
+        pb_dev, pb_name, pb_dev_fmt = _find_wasapi_endpoint(enum_ptr, eRender, substr)
+        cap_dev, cap_name, cap_dev_fmt = _find_wasapi_endpoint(enum_ptr, eCapture, substr)
         try:
             pb_vol = _query_endpoint_volume(pb_dev)
             cap_vol = _query_endpoint_volume(cap_dev)
@@ -1397,7 +1598,11 @@ def find_winusb_candidate_paths(
     return matches
 
 
-def probe_winusb_uac2_controls(winusb_guid: str | None = None) -> dict[str, Any]:
+def probe_winusb_uac2_controls(
+    winusb_guid: str | None = None,
+    vid: int = TARGET_VID,
+    pid: int = TARGET_PID,
+) -> dict[str, Any]:
     """Query UAC2 CS 0x0D/0x0F, FU 0x09/0x0B/0x11, and MIXER 0x12 directly when MI_00 is bound to WinUSB."""
     k32, _ = _setup_win32_apis()
     try:
@@ -1415,11 +1620,11 @@ def probe_winusb_uac2_controls(winusb_guid: str | None = None) -> dict[str, Any]
     ]
     winusb.WinUsb_ControlTransfer.restype = wintypes.BOOL
 
-    matches = find_winusb_candidate_paths(TARGET_VID, TARGET_PID, winusb_guid=winusb_guid)
+    matches = find_winusb_candidate_paths(vid, pid, winusb_guid=winusb_guid)
     if not matches:
         return {
             "available": False,
-            "reason": "No WinUSB interface found for VID_0D8C&PID_0270 (expected on Win11 inbox usbaudio2.sys; use WinUSB in VM or pass --winusb-guid).",
+            "reason": f"No WinUSB interface found for VID_{vid:04X}&PID_{pid:04X} (expected on Win11 inbox usbaudio2.sys; use WinUSB in VM or pass --winusb-guid).",
         }
 
     for path, inst in matches:
@@ -1534,13 +1739,26 @@ def render_markdown_report(
 ) -> str:
     cfg: ParsedUac2Config = usb_info["parsed"]
     dd = usb_info["device_descriptor"]
+    compat = usb_info.get("compatibility") or classify_porting_compatibility(cfg, usb_info["speed"])
+    is_ds_orca = (
+        dd.get("idVendor") == f"0x{TARGET_VID:04X}"
+        and dd.get("idProduct") == f"0x{TARGET_PID:04X}"
+    )
+    prod_str = usb_info["strings"].get(dd.get("iProduct", 0), "").strip()
+    title = (
+        "# DS-ORCA MK3 Pre-Kernel Hardware Recon Report"
+        if is_ds_orca
+        else f"# {prod_str or 'USB Audio'} ({dd['idVendor']}:{dd['idProduct']}) Pre-Kernel Hardware Recon Report"
+    )
+    compat_reasons = "; ".join(compat["reasons"]) if compat["reasons"] else "None"
     lines: list[str] = [
-        "# DS-ORCA MK3 Pre-Kernel Hardware Recon Report",
+        title,
         "",
         f"- **Generated:** {datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}",
         f"- **USB Path:** Hub `{usb_info['hub_instance']}`, Port `{usb_info['port']}`, Address `{usb_info['device_address']}`, Speed `{usb_info['speed']}`",
         f"- **Device Descriptor:** `VID={dd['idVendor']}`, `PID={dd['idProduct']}`, `bcdDevice={dd['bcdDevice']}`, `bcdUSB={dd['bcdUSB']}`, `Class={dd['bDeviceClass']}/{dd['bDeviceSubClass']}/{dd['bDeviceProtocol']}`",
-        f"- **Configuration Descriptor:** `{len(usb_info['config_raw'])}` bytes, `bNumInterfaces={cfg.num_interfaces}`, Topology Check: **{'PASS (0 errors)' if not usb_info['topology_errors'] else 'FAIL: ' + '; '.join(usb_info['topology_errors'])}**",
+        f"- **Porting Compatibility:** `{compat['verdict']}` (`PB={compat['playback_channels']}ch`, `CAP={compat['capture_channels']}ch`, `OUT_sync={compat['out_sync_type']}`, `feedback_ep={compat['has_feedback_ep']}`, reasons: {compat_reasons})",
+        f"- **Configuration Descriptor:** `{len(usb_info['config_raw'])}` bytes, `bNumInterfaces={cfg.num_interfaces}`, DS-ORCA Topology Check: **{'PASS (0 errors)' if not usb_info['topology_errors'] else 'FAIL: ' + '; '.join(usb_info['topology_errors'])}**",
         "",
         "## 1. USB String Descriptors (ROM)",
         "",
@@ -1674,7 +1892,7 @@ def render_markdown_report(
 
     lines.extend([
         "",
-        "## 9. Raw 421-Byte Configuration Descriptor (Hex)",
+        f"## 9. Raw {len(usb_info['config_raw'])}-Byte Configuration Descriptor (Hex)",
         "",
         "```text",
         usb_info["config_raw"].hex(),
@@ -1799,6 +2017,71 @@ class Uac2ProbeSelfTests(unittest.TestCase):
         for mcn, wval in expected.items():
             self.assertEqual(encode_mixer_control_wvalue(mcn), wval)
 
+    def test_parse_usb_id_valid_and_invalid(self) -> None:
+        self.assertEqual(parse_usb_id("0x0D8C"), 0x0D8C)
+        self.assertEqual(parse_usb_id("0270"), 0x0270)
+        self.assertEqual(parse_usb_id("0xFFFF"), 0xFFFF)
+        self.assertEqual(parse_usb_id("255"), 255)
+        for bad in ("", "0xZZZZ", "0x10000", "-1"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                parse_usb_id(bad)
+
+    def test_classify_compat_ds_orca_2x2_same(self) -> None:
+        parsed = parse_uac2_config_descriptor(_build_synthetic_valid_uac2_blob())
+        res = classify_porting_compatibility(parsed, "HighSpeed")
+        self.assertEqual(res["verdict"], "compatible_same")
+        self.assertEqual(res["reasons"], [])
+        self.assertEqual(res["playback_channels"], 2)
+        self.assertEqual(res["capture_channels"], 2)
+        self.assertEqual(res["out_sync_type"], "Synchronous")
+        self.assertFalse(res["has_feedback_ep"])
+
+    def test_classify_compat_extra_channels_allowed(self) -> None:
+        blob = bytearray(_build_synthetic_valid_uac2_blob())
+        as_gen_1 = struct.pack("<BBBBBBIBIB", 16, 0x24, 0x01, 0x01, 0x00, 0x01, 0x00000001, 2, 0x00000003, 0)
+        as_gen_4ch = struct.pack("<BBBBBBIBIB", 16, 0x24, 0x01, 0x01, 0x00, 0x01, 0x00000001, 4, 0x0000000F, 0)
+        blob = bytes(blob).replace(as_gen_1, as_gen_4ch)
+        parsed = parse_uac2_config_descriptor(blob)
+        res = classify_porting_compatibility(parsed, "HighSpeed")
+        self.assertEqual(res["verdict"], "compatible_extra_channels")
+        self.assertEqual(res["playback_channels"], 4)
+        self.assertEqual(res["capture_channels"], 2)
+
+    def test_classify_compat_rejects_async_out_and_feedback(self) -> None:
+        # 1) Asynchronous Isoch OUT endpoint (bmAttributes 0x0D -> 0x05)
+        blob = bytearray(_build_synthetic_valid_uac2_blob())
+        for mps in (104, 156):
+            ep = struct.pack("<BBBBHB", 7, 0x05, 0x03, 0x0D, mps, 1)
+            idx = blob.find(ep)
+            self.assertGreater(idx, 0)
+            blob[idx + 3] = 0x05
+        parsed = parse_uac2_config_descriptor(bytes(blob))
+        res = classify_porting_compatibility(parsed, "HighSpeed")
+        self.assertEqual(res["verdict"], "incompatible")
+        self.assertEqual(res["out_sync_type"], "Asynchronous")
+        self.assertTrue(any("Async" in r or "Synchronous" in r for r in res["reasons"]))
+
+        # 2) Explicit feedback IN endpoint (bmAttributes & 0x30 == 0x10) on playback interface
+        parsed_fb = parse_uac2_config_descriptor(_build_synthetic_valid_uac2_blob())
+        parsed_fb.endpoints.append(
+            {"if_num": 1, "alt": 1, "address": 0x83, "bmAttributes": 0x11, "wMaxPacketSize": 4, "bInterval": 1}
+        )
+        res_fb = classify_porting_compatibility(parsed_fb, "HighSpeed")
+        self.assertEqual(res_fb["verdict"], "incompatible")
+        self.assertTrue(res_fb["has_feedback_ep"])
+
+    def test_classify_compat_rejects_uac1_and_fullspeed(self) -> None:
+        parsed_fs = parse_uac2_config_descriptor(_build_synthetic_valid_uac2_blob())
+        res_fs = classify_porting_compatibility(parsed_fs, "FullSpeed")
+        self.assertEqual(res_fs["verdict"], "incompatible")
+        self.assertTrue(any("HighSpeed" in r for r in res_fs["reasons"]))
+
+        parsed_uac1 = parse_uac2_config_descriptor(_build_synthetic_valid_uac2_blob())
+        parsed_uac1.ac_bcd_adc = 0x0100
+        res_uac1 = classify_porting_compatibility(parsed_uac1, "HighSpeed")
+        self.assertEqual(res_uac1["verdict"], "incompatible")
+        self.assertTrue(any("UAC" in r or "0x0200" in r for r in res_uac1["reasons"]))
+
 
 def run_self_tests() -> int:
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Uac2ProbeSelfTests)
@@ -1807,8 +2090,26 @@ def run_self_tests() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="DS-ORCA MK3 UAC2 hardware probe")
+    parser = argparse.ArgumentParser(description="DS-ORCA MK3 / UAC2 hardware probe")
     parser.add_argument("--self-test", action="store_true", help="Run descriptor parser self-tests")
+    parser.add_argument("--list", action="store_true", help="List connected USB Audio devices across Windows USB hubs")
+    parser.add_argument(
+        "--vid",
+        type=parse_usb_id,
+        default=TARGET_VID,
+        help=f"Target USB Vendor ID in hex or decimal (default: 0x{TARGET_VID:04X})",
+    )
+    parser.add_argument(
+        "--pid",
+        type=parse_usb_id,
+        default=TARGET_PID,
+        help=f"Target USB Product ID in hex or decimal (default: 0x{TARGET_PID:04X})",
+    )
+    parser.add_argument(
+        "--check-compat",
+        action="store_true",
+        help="Check UAC2 porting compatibility for the target --vid/--pid device",
+    )
     parser.add_argument("--report", metavar="PATH", help="Run live hardware recon and write Markdown report")
     parser.add_argument("--drift-seconds", type=float, default=60.0, help="Drift measurement duration in seconds")
     parser.add_argument("--winusb", action="store_true", help="Query direct UAC2 control requests via WinUSB")
@@ -1818,33 +2119,74 @@ def main() -> int:
     if args.self_test:
         return run_self_tests()
 
+    if args.list:
+        devices = list_usb_audio_devices()
+        if not devices:
+            print("No connected USB Audio devices found.")
+            return 0
+        for dev in devices:
+            c = dev["compatibility"]
+            label = " ".join(p for p in (dev["manufacturer"], dev["product"]) if p) or "(no USB product string)"
+            print(
+                f"{dev['vid_hex']}:{dev['pid_hex']}  {label} | {dev['speed']} | "
+                f"bcdADC=0x{dev['bcd_adc']:04X} | PB={c['playback_channels']}ch CAP={c['capture_channels']}ch | "
+                f"OUT_sync={c['out_sync_type']} feedback={c['has_feedback_ep']} | verdict={c['verdict']}"
+            )
+            for reason in c["reasons"]:
+                print(f"    - {reason}")
+        return 0
+
+    if args.check_compat:
+        usb_info = probe_live_usb_descriptors(vid=args.vid, pid=args.pid)
+        c = usb_info["compatibility"]
+        dd = usb_info["device_descriptor"]
+        prod = usb_info["strings"].get(dd["iProduct"], "").strip()
+        print(
+            f"VID_{args.vid:04X}&PID_{args.pid:04X} ({prod or 'unknown'}) | "
+            f"speed={c['speed']} bcdADC=0x{c['ac_bcd_adc']:04X} | "
+            f"PB={c['playback_channels']}ch CAP={c['capture_channels']}ch | "
+            f"OUT_sync={c['out_sync_type']} feedback={c['has_feedback_ep']} | verdict={c['verdict']}"
+        )
+        for reason in c["reasons"]:
+            print(f"  - {reason}")
+        return 0 if c["verdict"] != "incompatible" else 2
+
     if args.report:
+        is_ds_orca = args.vid == TARGET_VID and args.pid == TARGET_PID
         print("[1/4] Probing live USB descriptors from hub...")
-        usb_info = probe_live_usb_descriptors()
-        print(f"      Found VID_0D8C&PID_0270 on port {usb_info['port']} ({usb_info['speed']}), cfg={len(usb_info['config_raw'])}B, topo_errors={usb_info['topology_errors']}")
+        usb_info = probe_live_usb_descriptors(vid=args.vid, pid=args.pid)
+        compat = usb_info["compatibility"]
+        print(
+            f"      Found VID_{args.vid:04X}&PID_{args.pid:04X} on port {usb_info['port']} "
+            f"({usb_info['speed']}), cfg={len(usb_info['config_raw'])}B, "
+            f"compat={compat['verdict']}, topo_errors={usb_info['topology_errors']}"
+        )
         print("[2/4] Probing KS filter properties on usbaudio2.sys...")
-        ks_info = probe_ks_properties()
+        ks_info = probe_ks_properties(f"VID_{args.vid:04X}&PID_{args.pid:04X}")
         print(f"      Found {len(ks_info)} KS filter(s)")
+        dd = usb_info["device_descriptor"]
+        prod_name = usb_info["strings"].get(dd["iProduct"], "").strip()
+        endpoint_substr = "DS-ORCA MK3" if is_ds_orca else (prod_name or f"VID_{args.vid:04X}&PID_{args.pid:04X}")
         print(f"[3/4] Probing WASAPI format matrix + rate switch + {args.drift_seconds}s simultaneous clock drift...")
-        wasapi_info = probe_wasapi_and_drift(args.drift_seconds)
+        wasapi_info = probe_wasapi_and_drift(args.drift_seconds, endpoint_substr=endpoint_substr)
         print(f"      Drift result: {wasapi_info['drift']}")
         winusb_info = None
         if args.winusb:
             print("[4/4] Probing WinUSB direct UAC2 controls...")
-            winusb_info = probe_winusb_uac2_controls(winusb_guid=args.winusb_guid)
+            winusb_info = probe_winusb_uac2_controls(winusb_guid=args.winusb_guid, vid=args.vid, pid=args.pid)
         else:
             print("[4/4] Skipping WinUSB direct controls (--winusb not passed)")
         md = render_markdown_report(usb_info, ks_info, wasapi_info, winusb_info)
         with open(args.report, "w", encoding="utf-8") as f:
             f.write(md)
         print(f"Wrote recon report to {args.report}")
-        if usb_info["topology_errors"]:
+        if is_ds_orca and usb_info["topology_errors"]:
             print("WARNING: Topology verification reported mismatches!", file=sys.stderr)
             return 2
         return 0
 
     if args.winusb:
-        res = probe_winusb_uac2_controls(winusb_guid=args.winusb_guid)
+        res = probe_winusb_uac2_controls(winusb_guid=args.winusb_guid, vid=args.vid, pid=args.pid)
         print(res)
         return 0 if res.get("available") else 1
 
