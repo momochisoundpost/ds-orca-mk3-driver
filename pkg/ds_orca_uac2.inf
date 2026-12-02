@@ -9,27 +9,39 @@ Class       = MEDIA
 ClassGuid   = {4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider    = %MfgName%
 CatalogFile = ds_orca_uac2.cat
-DriverVer   = 12/01/2026,1.2.0.0
+DriverVer   = 12/02/2026,1.2.5.0
 PnpLockdown = 1
 
 [DestinationDirs]
 DefaultDestDir  = 12
 DsOrca.CopyList = 12
 
-[SourceDisksNames]
-1 = %DiskName%,,,
+[SourceDisksNames.x86]
+1 = %DiskName%,,,\x86
+
+[SourceDisksNames.amd64]
+1 = %DiskName%,,,\x64
 
 [SourceDisksFiles]
 ds_orca_uac2.sys = 1
 
 [Manufacturer]
-%MfgName% = DsOrca,NTamd64
+%MfgName% = DsOrca,NTx86,NTamd64
 
 [ControlFlags]
 ExcludeFromSelect = *
 
+[DsOrca.NTx86]
+%DsOrca.DeviceDesc% = DsOrca_Install, USB\VID_0D8C&PID_0270&MI_00
+
 [DsOrca.NTamd64]
 %DsOrca.DeviceDesc% = DsOrca_Install, USB\VID_0D8C&PID_0270&MI_00
+
+[DsOrca_Install.NTx86]
+Include   = ks.inf, wdmaudio.inf
+Needs     = KS.Registration, WDMAUDIO.Registration
+CopyFiles = DsOrca.CopyList
+AddReg    = DsOrca.AddReg
 
 [DsOrca_Install.NTamd64]
 Include   = ks.inf, wdmaudio.inf
@@ -51,6 +63,9 @@ HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
 HKR,Drivers\wave\wdmaud.drv,Description,,%DsOrca.DeviceDesc%
 HKR,Drivers\mixer\wdmaud.drv,Description,,%DsOrca.DeviceDesc%
 
+[DsOrca_Install.NTx86.HW]
+AddReg = DsOrca_HW.AddReg
+
 [DsOrca_Install.NTamd64.HW]
 AddReg = DsOrca_HW.AddReg
 
@@ -59,6 +74,9 @@ AddReg = DsOrca_HW.AddReg
 HKR,,DeviceType,0x10001,0x0000001D
 ; SDDL_DEVOBJ_SYS_ALL_ADM_RWX_WORLD_RWX_RES_RWX
 HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GRGWGX;;;BA)(A;;GRGWGX;;;WD)(A;;GRGWGX;;;RC)"
+
+[DsOrca_Install.NTx86.Services]
+AddService = ds_orca_uac2, %SPSVCINST_ASSOCSERVICE%, DsOrca_Service_Inst
 
 [DsOrca_Install.NTamd64.Services]
 AddService = ds_orca_uac2, %SPSVCINST_ASSOCSERVICE%, DsOrca_Service_Inst
@@ -69,6 +87,14 @@ ServiceType   = %SERVICE_KERNEL_DRIVER%
 StartType     = %SERVICE_DEMAND_START%
 ErrorControl  = %SERVICE_ERROR_NORMAL%
 ServiceBinary = %12%\ds_orca_uac2.sys
+
+[DsOrca_Install.NTx86.Interfaces]
+AddInterface = %KSCATEGORY_AUDIO%,    %KSNAME_Topology%, DsOrca.I.Topology
+AddInterface = %KSCATEGORY_TOPOLOGY%, %KSNAME_Topology%, DsOrca.I.Topology
+AddInterface = %KSCATEGORY_AUDIO%,    %KSNAME_Wave%,     DsOrca.I.Wave
+AddInterface = %KSCATEGORY_RENDER%,   %KSNAME_Wave%,     DsOrca.I.Wave
+AddInterface = %KSCATEGORY_CAPTURE%,  %KSNAME_Wave%,     DsOrca.I.Wave
+AddInterface = %KSCATEGORY_REALTIME%, %KSNAME_Wave%,     DsOrca.I.Wave
 
 [DsOrca_Install.NTamd64.Interfaces]
 AddInterface = %KSCATEGORY_AUDIO%,    %KSNAME_Topology%, DsOrca.I.Topology

@@ -12,33 +12,43 @@ if errorlevel 1 (
 set "PKG_DIR=%~dp0"
 if "%PKG_DIR:~-1%"=="\" set "PKG_DIR=%PKG_DIR:~0,-1%"
 
-set "SYS64=%SystemRoot%\System32"
-if defined PROCESSOR_ARCHITEW6432 set "SYS64=%SystemRoot%\Sysnative"
-set "SYS32=%SystemRoot%\SysWOW64"
-set "PF64=%ProgramFiles%"
-if defined ProgramW6432 set "PF64=%ProgramW6432%"
+set "IS_X64=0"
+if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" set "IS_X64=1"
+if defined PROCESSOR_ARCHITEW6432 set "IS_X64=1"
+
+set "SYS_NATIVE=%SystemRoot%\System32"
+if "%IS_X64%"=="1" if defined PROCESSOR_ARCHITEW6432 set "SYS_NATIVE=%SystemRoot%\Sysnative"
+
+set "REG_VIEW="
+if "%IS_X64%"=="1" set "REG_VIEW=/reg:64"
+
+set "PF_NATIVE=%ProgramFiles%"
+if "%IS_X64%"=="1" if defined ProgramW6432 set "PF_NATIVE=%ProgramW6432%"
+
+set "PANEL_SRC=%PKG_DIR%\x86\ds_orca_panel.exe"
+if "%IS_X64%"=="1" set "PANEL_SRC=%PKG_DIR%\x64\ds_orca_panel.exe"
 
 set "PNPUTIL_EXE=pnputil.exe"
-if exist "%SYS64%\pnputil.exe" set "PNPUTIL_EXE=%SYS64%\pnputil.exe"
+if exist "%SYS_NATIVE%\pnputil.exe" set "PNPUTIL_EXE=%SYS_NATIVE%\pnputil.exe"
 set "REG_EXE=reg.exe"
-if exist "%SYS64%\reg.exe" set "REG_EXE=%SYS64%\reg.exe"
+if exist "%SYS_NATIVE%\reg.exe" set "REG_EXE=%SYS_NATIVE%\reg.exe"
 
-set "PANEL_DIR=%PF64%\DS-ORCA MK3"
+set "PANEL_DIR=%PF_NATIVE%\DS-ORCA MK3"
 set "PANEL_EXE=%PANEL_DIR%\ds_orca_panel.exe"
 
 rem 1. Stop ds_orca_panel.exe BEFORE driver removal so no \ctrl handle stays open
 echo Stopping DS-ORCA MK3 Control Panel if running...
 if exist "%PANEL_EXE%" (
     "%PANEL_EXE%" --exit >nul 2>&1
-) else if exist "%PKG_DIR%\ds_orca_panel.exe" (
-    "%PKG_DIR%\ds_orca_panel.exe" --exit >nul 2>&1
+) else if exist "%PANEL_SRC%" (
+    "%PANEL_SRC%" --exit >nul 2>&1
 )
 taskkill /f /im ds_orca_panel.exe >nul 2>&1
 ver >nul
 
 rem 2. Remove autostart Run entry, PanelPath registry key, and installed panel directory
-"%REG_EXE%" delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Run" /v "DS-ORCA MK3 Control Panel" /f /reg:64 >nul 2>&1
-"%REG_EXE%" delete "HKLM\Software\DS-ORCA-MK3" /f /reg:64 >nul 2>&1
+"%REG_EXE%" delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Run" /v "DS-ORCA MK3 Control Panel" /f %REG_VIEW% >nul 2>&1
+"%REG_EXE%" delete "HKLM\Software\DS-ORCA-MK3" /f %REG_VIEW% >nul 2>&1
 if exist "%PANEL_DIR%" (
     echo Removing "%PANEL_DIR%"...
     rmdir /s /q "%PANEL_DIR%"
@@ -49,26 +59,39 @@ if exist "%PANEL_DIR%" (
     echo [INFO] "%PANEL_DIR%" not present.
 )
 
-if exist "%SYS64%\ds_orca_asio64.dll" (
-    echo Unregistering 64-bit ASIO DLL...
-    "%SYS64%\regsvr32.exe" /u /s "%SYS64%\ds_orca_asio64.dll"
-    del /f /q "%SYS64%\ds_orca_asio64.dll"
-    if exist "%SYS64%\ds_orca_asio64.dll" (
-        echo [WARN] Could not remove %SYS64%\ds_orca_asio64.dll ^(file may be in use^).
+if "%IS_X64%"=="1" (
+    if exist "%SYS_NATIVE%\ds_orca_asio64.dll" (
+        echo Unregistering 64-bit ASIO DLL...
+        "%SYS_NATIVE%\regsvr32.exe" /u /s "%SYS_NATIVE%\ds_orca_asio64.dll"
+        del /f /q "%SYS_NATIVE%\ds_orca_asio64.dll"
+        if exist "%SYS_NATIVE%\ds_orca_asio64.dll" (
+            echo [WARN] Could not remove %SYS_NATIVE%\ds_orca_asio64.dll ^(file may be in use^).
+        )
+    ) else (
+        echo [INFO] %SYS_NATIVE%\ds_orca_asio64.dll not present.
     )
-) else (
-    echo [INFO] %SYS64%\ds_orca_asio64.dll not present.
-)
 
-if exist "%SYS32%\ds_orca_asio32.dll" (
-    echo Unregistering 32-bit ASIO DLL...
-    "%SYS32%\regsvr32.exe" /u /s "%SYS32%\ds_orca_asio32.dll"
-    del /f /q "%SYS32%\ds_orca_asio32.dll"
-    if exist "%SYS32%\ds_orca_asio32.dll" (
-        echo [WARN] Could not remove %SYS32%\ds_orca_asio32.dll ^(file may be in use^).
+    if exist "%SystemRoot%\SysWOW64\ds_orca_asio32.dll" (
+        echo Unregistering 32-bit ASIO DLL...
+        "%SystemRoot%\SysWOW64\regsvr32.exe" /u /s "%SystemRoot%\SysWOW64\ds_orca_asio32.dll"
+        del /f /q "%SystemRoot%\SysWOW64\ds_orca_asio32.dll"
+        if exist "%SystemRoot%\SysWOW64\ds_orca_asio32.dll" (
+            echo [WARN] Could not remove %SystemRoot%\SysWOW64\ds_orca_asio32.dll ^(file may be in use^).
+        )
+    ) else (
+        echo [INFO] %SystemRoot%\SysWOW64\ds_orca_asio32.dll not present.
     )
 ) else (
-    echo [INFO] %SYS32%\ds_orca_asio32.dll not present.
+    if exist "%SystemRoot%\System32\ds_orca_asio32.dll" (
+        echo Unregistering 32-bit ASIO DLL...
+        "%SystemRoot%\System32\regsvr32.exe" /u /s "%SystemRoot%\System32\ds_orca_asio32.dll"
+        del /f /q "%SystemRoot%\System32\ds_orca_asio32.dll"
+        if exist "%SystemRoot%\System32\ds_orca_asio32.dll" (
+            echo [WARN] Could not remove %SystemRoot%\System32\ds_orca_asio32.dll ^(file may be in use^).
+        )
+    ) else (
+        echo [INFO] %SystemRoot%\System32\ds_orca_asio32.dll not present.
+    )
 )
 
 echo Enumerating Driver Store packages via pnputil -e...
