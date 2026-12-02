@@ -6,9 +6,8 @@
 
 An open-source, native Windows kernel-mode USB Audio Class 2.0 (UAC2) driver, dual-architecture ASIO 2.3 stack, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) — bringing full-duplex studio audio, **Windows 7 (RTM / SP1) & Windows 8.1** support, **32-bit (x86) + 64-bit (x64)** builds, and zero-workaround **multi-client audio** to Windows 7, 8.1, 10, and 11.
 
-> **Public Beta (`win7-support`):** [**v1.2.5.0-beta — Download Offline Bundle (`ds-orca-mk3-driver-v1.2.5.0-beta-win32-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.2.5.0-beta) *(Windows 7 RTM/SP1 – 11, x86 & x64)*  
-> **Latest Stable Release:** [**v1.2.0 (`ds-orca-mk3-driver-v1.2.0-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.2.0) *(Windows 8.1 / 10 / 11 x64)*  
-> **Verified Stable (`v1.2.0`):** **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, **REAPER**, **Ableton Live**, & **Adobe Audition**
+> **Latest Official Release:** [**v27.0 — Download Offline Bundle (`ds-orca-mk3-driver-v27.0-win32-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v27.0) *(Official Windows 7 RTM/SP1, 8.1, 10 32-bit & 64-bit, and 11)*  
+> **Verified Stable:** **Windows 7 (32-bit & 64-bit)**, **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, **REAPER**, **Ableton Live**, & **Adobe Audition**
 
 ---
 
@@ -25,7 +24,7 @@ This project replaces the generic class driver on Windows with a dedicated nativ
 
 ## Key Features
 
-- **Windows 7 (RTM Build 7600 / SP1), 8.1, 10 (32-bit & 64-bit), and 11 support:** Pure **WDM + PortCls WaveRT** kernel drivers (`x64\ds_orca_uac2.sys` and `x86\ds_orca_uac2.sys`, `DriverVer = 1.2.5.0`) compiled against the Windows 7 ABI (`NTDDI_WIN7` / `6.01`, `BufferOverflowK.lib`) with **zero KMDF runtime dependency** and `POOL_NX_OPTIN=1` runtime NX pool/MDL opt-in (keeping full NX hardening on Windows 8.1/10/11 while running safely on unpatched Windows 7 RTM).
+- **Windows 7 (RTM Build 7600 / SP1), 8.1, 10 (32-bit & 64-bit), and 11 support:** Pure **WDM + PortCls WaveRT** kernel drivers (`x64\ds_orca_uac2.sys` and `x86\ds_orca_uac2.sys`, `DriverVer = 27.0.0.0`) compiled against the Windows 7 ABI (`NTDDI_WIN7` / `6.01`, `BufferOverflowK.lib`) with **zero KMDF runtime dependency** and `POOL_NX_OPTIN=1` runtime NX pool/MDL opt-in (keeping full NX hardening on Windows 8.1/10/11 while running safely on unpatched Windows 7 RTM).
 - **Native ASIO 2.3 (x64 & x86):** Dual-architecture COM DLLs (`ds_orca_asio64.dll` and `ds_orca_asio32.dll`, static `/MT` CRT) verified stable with **Pro Tools 12.5**, **Nuendo 14**, **FL Studio**, **REAPER**, **Ableton Live**, and **Adobe Audition**, supporting 64-bit DAWs, 32-bit WOW64 DAWs on x64, and native 32-bit DAWs on x86 Windows with 2-in/2-out `ASIOSTInt32LSB` (24-bit MSB-aligned) channels and power-of-two buffers (`64`–`2048` samples).
 - **True multi-client audio at any sample rate:** A unified kernel streaming engine owns the USB pipes and mixes Windows WDM/WASAPI Shared Mode audio into the active ASIO output — including an integer fixed-point kernel resampler when Windows and your DAW run at different sample rates.
 - **Native Win32 System-Tray Control Panel (`x64` & `x86` `ds_orca_panel.exe`):**
@@ -90,9 +89,9 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
    bcdedit /set testsigning on
    shutdown /r /t 0
    ```
-2. Download [`ds-orca-mk3-driver-v1.2.5.0-beta-win32-win64.zip`](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.2.5.0-beta) and extract it to a local folder (e.g., `C:\ds-orca-mk3-driver`).
+2. Download [`ds-orca-mk3-driver-v27.0-win32-win64.zip`](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v27.0) and extract it to a local folder (e.g., `C:\ds-orca-mk3-driver`).
    - *Offline / airgapped studio tip:* If your studio PC is intentionally disconnected from the internet for stability, you can download the `.zip` on your phone and transfer it over USB cable, or copy it via a USB flash drive first before extracting locally.
-3. Plug in the DS-ORCA MK3 and run `install.bat` **as Administrator** (auto-detects x64 vs. x86 Windows, imports `ds_orca_test_root_sha1.cer` & `ds_orca_test_root.cer`, installs multi-arch `ds_orca_uac2.inf` v1.2.5.0, registers `ds_orca_asio64.dll` + `ds_orca_asio32.dll` on x64 or `ds_orca_asio32.dll` on x86, installs the native `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility minimized).
+3. Plug in the DS-ORCA MK3 and run `install.bat` **as Administrator** (auto-detects x64 vs. x86 Windows, imports `ds_orca_test_root_sha1.cer` & `ds_orca_test_root.cer`, installs multi-arch `ds_orca_uac2.inf` v27.0.0.0, registers `ds_orca_asio64.dll` + `ds_orca_asio32.dll` on x64 or `ds_orca_asio32.dll` on x86, installs the native `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility minimized).
 4. To uninstall completely, run `uninstall.bat` **as Administrator**.
 
 ---
@@ -139,7 +138,7 @@ ds-orca-mk3-driver/
 ├── driver/        # Pure WDM + PortCls WaveRT dual-arch kernel driver (x64 & x86 ds_orca_uac2.sys)
 ├── asio/          # Dual-arch (x64/x86) ASIO 2.3 COM DLLs & modal fallback control panel
 ├── panel/         # Native Win32 5-tab system-tray control panel (x64 & x86 ds_orca_panel.exe)
-├── pkg/           # Multi-arch INF (v1.2.5.0, NTx86+NTamd64), offline Win7+ install/uninstall scripts
+├── pkg/           # Multi-arch INF (v27.0.0.0, NTx86+NTamd64), offline Win7+ install/uninstall scripts
 ├── scripts/       # Build (WDK 26100 + 22621 km\x86), Win7 PE audit & dual-signing bundle scripts
 ├── tools/         # Live UAC2 descriptor/WASAPI recon probe & Win7 PE32/PE32+ import validator
 └── tests/         # Core C11 unit tests, x64/x86 ASIO host, WASAPI players & PS 2.0+ VM verify script

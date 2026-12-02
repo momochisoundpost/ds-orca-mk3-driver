@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Canonical maintenance and verification guide for AI coding agents working on `ds-orca-mk3-driver` (`v1.2.5.0-beta`, branch `win7-support`).
+Canonical maintenance and verification guide for AI coding agents working on `ds-orca-mk3-driver` (`v27.0.0.0`, CalVer year-based versioning with beta builds incremented in the 4th segment).
 
 ---
 
 ## 1. Project Overview & Verified Hardware Baseline
 
-`ds-orca-mk3-driver` is a native Windows kernel-mode USB Audio Class 2.0 (UAC 2.0) driver stack, dual-architecture ASIO 2.3 COM server, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`v1.2.5.0-beta`).
+`ds-orca-mk3-driver` is a native Windows kernel-mode USB Audio Class 2.0 (UAC 2.0) driver stack, dual-architecture ASIO 2.3 COM server, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`v27.0.0.0`).
 
 Verified live hardware profile (`docs/hardware-recon.md`):
 
@@ -29,7 +29,7 @@ Verified live hardware profile (`docs/hardware-recon.md`):
 | `driver/` | `adapter.cpp`, `asio_iface.cpp`, `wavert.cpp`, `topology.cpp`, `usb_uac2.c`, `usb_isoch.c`, `driver.h`, `build_driver.cmd`, `ds_orca_uac2.vcxproj` | Pure WDM + PortCls WaveRT dual-arch kernel driver (`x64` & `x86` `ds_orca_uac2.sys`) with unified isochronous URB ring (`6`/`8` URBs), WDM+ASIO mixer, and `\asio` + `\ctrl` interfaces. |
 | `asio/` | `ds_orca_asio.cpp`, `ds_orca_asio.def`, `iasio_clean.h`, `control_panel.cpp/.h/.rc`, `resource.h`, `build_asio.cmd`, `ds_orca_asio.vcxproj` | Dual-arch (x64 & x86) ASIO 2.3 COM DLLs (`ds_orca_asio64.dll`, `ds_orca_asio32.dll`, CLSID `{4D9C2E81-5B74-4A12-9F3C-8E2D1A60B472}`) and embedded modal fallback dialog. |
 | `panel/` | `ds_orca_panel.cpp`, `panel_backend.cpp/.h`, `panel_ui.cpp/.h/.rc/.manifest`, `volume_endpoint.cpp/.h`, `resource.h`, `build_panel.cmd` | Native Win32 5-tab system-tray control panel (`x64` & `x86` `ds_orca_panel.exe`) using non-exclusive `\ctrl` telemetry/Safe Mode and Core Audio endpoint volume sync. |
-| `pkg/` | `ds_orca_uac2.inf`, `install.bat`, `uninstall.bat` | Multi-arch PnP INF (`DriverVer = 12/02/2026,1.2.5.0`, `NTx86,NTamd64`) and elevated offline arch-aware Windows 7+ install/uninstall scripts. |
+| `pkg/` | `ds_orca_uac2.inf`, `install.bat`, `uninstall.bat` | Multi-arch PnP INF (`DriverVer = 12/02/2026,27.0.0.0`, `NTx86,NTamd64`) and elevated offline arch-aware Windows 7+ install/uninstall scripts. |
 | `scripts/` | `build_dist.ps1`, `toolchain_env.cmd` | MSVC/WDK toolchain environment setup (`x64`/`x86`/`km`/`km_x64`/`km_x86`) and end-to-end build, test, Win7 PE32/PE32+ audit, `InfVerif`/`Inf2Cat`, and offline dual-cert SHA-1 + SHA-256 test-signing pipeline. |
 | `tools/` | `uac2_probe.py`, `check_win81_imports.py` | Live USB/UAC 2.0 descriptor, KS, WASAPI, and WinUSB probe (`--self-test`, `--list`, `--vid`, `--pid`, `--check-compat`, `--report`) and static Windows 7 (`6.1`) PE32/PE32+ kernel & `--usermode` PE validator. |
 | `tests/` | `test_core.c`, `asio_host_test.cpp`, `wasapi_player.cpp`, `build_vm_tools.cmd`, `vm_verify.ps1` | Core C11 unit tests (`test_core64`/`32`), x64/x86 ASIO compliance host (`asio_host_test64`/`32`), WASAPI players (`wasapi_player64`/`32`), and PowerShell 2.0+ Windows 7–11 (x64/x86) VM verification harness. |

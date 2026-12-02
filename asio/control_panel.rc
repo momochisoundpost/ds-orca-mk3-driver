@@ -31,8 +31,8 @@ BEGIN
 END
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION 27,0,0,0
+ PRODUCTVERSION 27,0,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -45,11 +45,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "DS-ORCA MK3 Audio Project"
             VALUE "FileDescription", "DS-ORCA MK3 ASIO 2.3 Driver"
-            VALUE "FileVersion", "1.0.0.0"
+            VALUE "FileVersion", "27.0.0.0"
             VALUE "InternalName", "ds_orca_asio"
             VALUE "OriginalFilename", "ds_orca_asio.dll"
             VALUE "ProductName", "DS-ORCA MK3 Native ASIO Driver"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "ProductVersion", "27.0.0.0"
         END
     END
     BLOCK "VarFileInfo"
