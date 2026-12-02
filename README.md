@@ -8,8 +8,8 @@ Driver *open-source* buatan komunitas untuk **Dolphin Sound DS-ORCA MK3** (`USB\
 
 Dirancang khusus untuk kebutuhan *home recording* supaya DS-ORCA MK3 bisa langsung dipakai rekaman dan *mixing* layaknya *audio interface* studio profesional — **dengan ASIO native, multi-client audio, dan Control Panel di System Tray, tanpa perlu ASIO4ALL atau Voicemeeter**.
 
-> **Rilis Terbaru:** [**v1.1.0 — Download Paket Offline (`ds-orca-mk3-driver-v1.1.0-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0)  
-> **Sudah Dites Stabil:** **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, **REAPER**, & **Ableton Live**
+> **Rilis Terbaru:** [**v1.2.0 — Download Paket Offline (`ds-orca-mk3-driver-v1.2.0-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.2.0)  
+> **Sudah Dites Stabil:** **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, **REAPER**, **Ableton Live**, & **Adobe Audition**
 
 ---
 
@@ -27,7 +27,7 @@ Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel
 ## Fitur Utama
 
 - **Jalan di Windows 8.1, 10, dan 11 (64-bit):** Cocok juga untuk PC/laptop lawas berbasis Windows 8.1 yang tidak memiliki driver USB Audio 2.0 bawaan.
-- **ASIO Native (64-bit & 32-bit):** Sudah dites stabil di **Pro Tools 12.5** (Windows 8.1), **Nuendo 14** (Windows 10), **FL Studio**, **REAPER**, dan **Ableton Live**, serta mendukung DAW 64-bit maupun 32-bit lain (Cubase, Studio One, dll.) dengan *sample rate* `44.1 / 48 / 96 kHz` (hingga `192 kHz`) dan *buffer size* `64`–`2048` samples.
+- **ASIO Native (64-bit & 32-bit):** Sudah dites stabil di **Pro Tools 12.5** (Windows 8.1), **Nuendo 14** (Windows 10), **FL Studio**, **REAPER**, **Ableton Live**, dan **Adobe Audition**, serta mendukung DAW 64-bit maupun 32-bit lain (Cubase, Studio One, dll.) dengan *sample rate* `44.1 / 48 / 96 kHz` (hingga `192 kHz`) dan *buffer size* `64`–`2048` samples.
 - **Multi-Client Audio (DAW & Suara Windows Bunyi Barengan):** Buka DAW sambil memutar referensi di YouTube, Spotify, atau mengecek sampel di Explorer tanpa rebutan *soundcard* — meskipun *sample rate* Windows dan DAW berbeda.
 - **Control Panel di System Tray (`ds_orca_panel.exe`):**
   - 5 tab rapi bergaya utility audio profesional: **Status**, **Buffer Settings**, **Volume**, **Info**, dan **About**.
@@ -48,7 +48,7 @@ Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel
    bcdedit /set testsigning on
    shutdown /r /t 0
    ```
-2. Download [**`ds-orca-mk3-driver-v1.1.0-win64.zip`**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0), lalu ekstrak ke folder lokal (misalnya `C:\ds-orca-mk3-driver`).
+2. Download [**`ds-orca-mk3-driver-v1.2.0-win64.zip`**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.2.0), lalu ekstrak ke folder lokal (misalnya `C:\ds-orca-mk3-driver`).
    - *Tips buat PC studio tanpa internet (offline):* Kamu bisa download file `.zip`-nya lewat HP lalu transfer via kabel data, atau *copy* dulu ke flashdisk dari komputer lain, baru pindahkan ke folder lokal di PC studio.
 3. Colokkan **DS-ORCA MK3** ke port USB, lalu klik kanan **`install.bat`** → **Run as Administrator**.
 4. Selesai! Ikon **DS-ORCA MK3 Control Panel** otomatis muncul di pojok kanan bawah taskbar, dan di DAW tinggal pilih **DS-ORCA MK3** sebagai *Playback Engine / ASIO Device*.
@@ -96,7 +96,7 @@ ds-orca-mk3-driver/
 ├── driver/        # Kernel driver WDM + PortCls WaveRT (ds_orca_uac2.sys)
 ├── asio/          # COM DLL ASIO 2.3 dual-arch (ds_orca_asio64/32.dll)
 ├── panel/         # Utility Win32 System-Tray 5-tab (ds_orca_panel.exe)
-├── pkg/           # INF (v1.1.0.0), install.bat & uninstall.bat offline
+├── pkg/           # INF (v1.2.0.0), install.bat & uninstall.bat offline
 ├── scripts/       # Script build, audit import Win 8.1 & test-signing (build_dist.ps1)
 ├── tools/         # Probe descriptor UAC2 & validator PE Windows 8.1
 └── tests/         # Unit test C11, host compliance ASIO & harness uji VM Windows 8.1

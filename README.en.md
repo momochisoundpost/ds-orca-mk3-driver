@@ -6,8 +6,8 @@
 
 An open-source, native Windows kernel-mode USB Audio Class 2.0 (UAC2) driver, dual-architecture ASIO 2.3 stack, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) — bringing full-duplex studio audio, **Windows 8.1 (64-bit)** support, and zero-workaround **multi-client audio** to Windows 8.1, 10, and 11.
 
-> **Latest Release:** [**v1.1.0 — Download Offline Bundle (`ds-orca-mk3-driver-v1.1.0-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0)  
-> **Verified Stable:** **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, **REAPER**, & **Ableton Live**
+> **Latest Release:** [**v1.2.0 — Download Offline Bundle (`ds-orca-mk3-driver-v1.2.0-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.2.0)  
+> **Verified Stable:** **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, **REAPER**, **Ableton Live**, & **Adobe Audition**
 
 ---
 
@@ -24,14 +24,14 @@ This project replaces the generic class driver on Windows with a dedicated nativ
 
 ## Key Features
 
-- **Windows 8.1, 10 & 11 (64-bit) support:** Pure **WDM + PortCls WaveRT** kernel driver (`ds_orca_uac2.sys`, `DriverVer = 1.1.0.0`) compiled against the Windows 8.1 ABI (`NTDDI_WINBLUE`) with **zero KMDF runtime dependency**.
-- **Native ASIO 2.3 (x64 & x86):** Dual-architecture COM DLLs (`ds_orca_asio64.dll` and `ds_orca_asio32.dll`) verified stable with **Pro Tools 12.5** (Windows 8.1), **Nuendo 14** (Windows 10), **FL Studio**, **REAPER**, and **Ableton Live**, exposing 2-in/2-out `ASIOSTInt32LSB` (24-bit MSB-aligned) channels and power-of-two buffers (`64`–`2048` samples).
+- **Windows 8.1, 10 & 11 (64-bit) support:** Pure **WDM + PortCls WaveRT** kernel driver (`ds_orca_uac2.sys`, `DriverVer = 1.2.0.0`) compiled against the Windows 8.1 ABI (`NTDDI_WINBLUE`) with **zero KMDF runtime dependency**.
+- **Native ASIO 2.3 (x64 & x86):** Dual-architecture COM DLLs (`ds_orca_asio64.dll` and `ds_orca_asio32.dll`) verified stable with **Pro Tools 12.5** (Windows 8.1), **Nuendo 14** (Windows 10), **FL Studio**, **REAPER**, **Ableton Live**, and **Adobe Audition**, exposing 2-in/2-out `ASIOSTInt32LSB` (24-bit MSB-aligned) channels and power-of-two buffers (`64`–`2048` samples).
 - **True multi-client audio at any sample rate:** A unified kernel streaming engine owns the USB pipes and mixes Windows WDM/WASAPI Shared Mode audio into the active ASIO output — including an integer fixed-point kernel resampler when Windows and your DAW run at different sample rates.
 - **Native Win32 System-Tray Control Panel (`ds_orca_panel.exe`):**
   - 5-tab notification-area utility (**Status**, **Buffer Settings**, **Volume**, **Info**, **About**) with zero `.NET` / WebView2 runtime dependencies.
   - Non-exclusive kernel `\ctrl` telemetry interface displays active DAW process name (e.g., `ASIO: ProTools.exe`) in the tray tooltip, tray menu, and panel without contending with open DAWs.
-  - Real kernel **Safe Mode** (expands USB isochronous ring depth from 6 to 10 URBs / `+4 ms` headroom) and Option B buffer-size sync that keeps Pro Tools' *Playback Engine* dropdown unlocked.
-  - Hardware-backed **Volume** tab synced with Windows Core Audio (`Speakers` Master/L/R/Mute on `FU 0x09`; `Line` Master/Mute on `FU 0x0B`).
+  - Real kernel **Safe Mode** (expands USB isochronous ring depth from 6 to 8 URBs within the 10 ms WaveRT period) and Option B buffer-size sync that keeps Pro Tools' *Playback Engine* dropdown unlocked.
+  - Hardware-backed **Volume** tab synced with Windows Core Audio (`Speakers` stereo-locked L+R Master/Mute on `FU 0x09`; `Line` Master/Mute on `FU 0x0B`).
   - Seamless `IASIO::controlPanel()` handoff (DAW *Hardware Setup* focuses/launches the tray panel, with embedded modal fallback if standalone).
 - **Airgap-friendly offline deployment:** Self-contained 9-file SHA-256 test-signed installer bundle (`install.bat` / `uninstall.bat` + local test root `.cer`) requiring zero internet access on studio machines.
 
@@ -72,7 +72,7 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
                ds_orca_uac2.sys Unified Kernel Mixer & SRC
               (Saturating Mix + Fixed-Point Resampler + FIFO)
                                   │
-              High-Speed USB 2.0 Isochronous URB Ring (6 / 10 URBs)
+              High-Speed USB 2.0 Isochronous URB Ring (6 / 8 URBs)
                EP 0x03 (Sync OUT)  │  EP 0x81 (Async IN)
                                   ▼
                     DS-ORCA MK3 (MI_00 Audio)
@@ -89,9 +89,9 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
    bcdedit /set testsigning on
    shutdown /r /t 0
    ```
-2. Download [`ds-orca-mk3-driver-v1.1.0-win64.zip`](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.1.0) and extract it to a local folder (e.g., `C:\ds-orca-mk3-driver`).
+2. Download [`ds-orca-mk3-driver-v1.2.0-win64.zip`](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v1.2.0) and extract it to a local folder (e.g., `C:\ds-orca-mk3-driver`).
    - *Offline / airgapped studio tip:* If your studio PC is intentionally disconnected from the internet for stability, you can download the `.zip` on your phone and transfer it over USB cable, or copy it via a USB flash drive first before extracting locally.
-3. Plug in the DS-ORCA MK3 and run `install.bat` **as Administrator** (imports `ds_orca_test_root.cer`, installs `ds_orca_uac2.inf` v1.1.0.0, registers `ds_orca_asio64.dll` & `ds_orca_asio32.dll`, installs `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility minimized).
+3. Plug in the DS-ORCA MK3 and run `install.bat` **as Administrator** (imports `ds_orca_test_root.cer`, installs `ds_orca_uac2.inf` v1.2.0.0, registers `ds_orca_asio64.dll` & `ds_orca_asio32.dll`, installs `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility minimized).
 4. To uninstall completely, run `uninstall.bat` **as Administrator**.
 
 ---
@@ -134,7 +134,7 @@ ds-orca-mk3-driver/
 ├── driver/        # Pure WDM + PortCls WaveRT kernel driver (ds_orca_uac2.sys)
 ├── asio/          # Dual-arch (x64/x86) ASIO 2.3 COM DLLs & modal fallback control panel
 ├── panel/         # Native Win32 5-tab system-tray control panel (ds_orca_panel.exe)
-├── pkg/           # INF (v1.1.0.0), offline Windows 8.1+ install/uninstall scripts
+├── pkg/           # INF (v1.2.0.0), offline Windows 8.1+ install/uninstall scripts
 ├── scripts/       # Build, static Win8.1 PE import audit & test-signing bundle scripts
 ├── tools/         # Live UAC2 descriptor/WASAPI recon probe & PE import validator
 └── tests/         # Core C11 unit tests, x64/x86 ASIO compliance host & VM verify scripts
