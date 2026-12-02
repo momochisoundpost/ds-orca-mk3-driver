@@ -23,7 +23,7 @@ static __inline PVOID DsOrcaAllocNonPaged(
 {
 #pragma warning(push)
 #pragma warning(disable : 4996)
-    return ExAllocatePoolWithTag(NonPagedPoolNx, NumberOfBytes, DSORCA_POOL_TAG);
+    return ExAllocatePoolWithTag(NonPagedPool, NumberOfBytes, DSORCA_POOL_TAG);
 #pragma warning(pop)
 }
 
@@ -226,8 +226,13 @@ VOID DsOrcaIsochStopAndDrainLocked(
     _Inout_ PDSORCA_USB_ENGINE Engine
     );
 
+#ifdef _WIN64
 #define DSORCA_ASIO_FILE_MAGIC         0x4153494F4D4B3301ULL
 #define DSORCA_CTRL_FILE_MAGIC         0x4354524C4D4B3302ULL
+#else
+#define DSORCA_ASIO_FILE_MAGIC         0x4D4B3301u
+#define DSORCA_CTRL_FILE_MAGIC         0x4D4B3302u
+#endif
 #define DSORCA_CAPTURE_FIFO_MAX_FRAMES 8192u
 #define DSORCA_MIXER_SCRATCH_FRAMES    512u
 #define DSORCA_WAVERT_MAX_EVENTS       4u

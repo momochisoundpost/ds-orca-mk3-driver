@@ -70,6 +70,18 @@ static ULONG DsOrcaAsioCalcInputLatencySamples(
     return ((rate * DSORCA_URB_RING_DEPTH) / 1000u) + (fifoCap / 2u);
 }
 
+static __inline BOOLEAN DsOrcaIs32BitClient(
+    _In_opt_ PIRP Irp
+    )
+{
+#ifdef _WIN64
+    return IoIs32bitProcess(Irp);
+#else
+    UNREFERENCED_PARAMETER(Irp);
+    return TRUE;
+#endif
+}
+
 static NTSTATUS DsOrcaAsioMapMdlToUserMode(
     _In_ PMDL Mdl,
     _Out_ PVOID* OutUserAddress
@@ -87,7 +99,7 @@ static NTSTATUS DsOrcaAsioMapMdlToUserMode(
             MmCached,
             NULL,
             FALSE,
-            NormalPagePriority | MdlMappingNoExecute);
+            NormalPagePriority | ExDefaultMdlProtection);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         status = GetExceptionCode();
         if (NT_SUCCESS(status)) {
@@ -350,7 +362,7 @@ static NTSTATUS DsOrcaAsioIoctlPrepareBuffers(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (IoIs32bitProcess(Irp) && (req.event_handle >> 32u) != 0ULL) {
+    if (DsOrcaIs32BitClient(Irp) && (req.event_handle >> 32u) != 0ULL) {
         return STATUS_INVALID_HANDLE;
     }
 
@@ -400,7 +412,7 @@ static NTSTATUS DsOrcaAsioIoctlPrepareBuffers(
         return status;
     }
 
-    if (IoIs32bitProcess(Irp) && ((ULONG_PTR)userAddr > 0xFFFFFFFFULL)) {
+    if (DsOrcaIs32BitClient(Irp) && ((ULONG_PTR)userAddr > 0xFFFFFFFFULL)) {
         MmUnmapLockedPages(userAddr, mdl);
         IoFreeMdl(mdl);
         ExFreePoolWithTag(sharedBlock, DSORCA_POOL_TAG);
@@ -685,7 +697,7 @@ extern "C" NTSTATUS DsOrcaAsioHandleCreate(
     InterlockedExchange(&asio->SurpriseRemoved, 0);
     asio->OwningFileObject = fileObj;
     asio->ClientPid = (ULONG)(ULONG_PTR)PsGetCurrentProcessId();
-    asio->ClientBits = IoIs32bitProcess(Irp) ? 32u : 64u;
+    asio->ClientBits = DsOrcaIs32BitClient(Irp) ? 32u : 64u;
     RtlZeroMemory(asio->ClientName, sizeof(asio->ClientName));
     RtlCopyMemory(asio->ClientName, L"ASIO Host", sizeof(L"ASIO Host"));
     fileObj->FsContext = (PVOID)(ULONG_PTR)DSORCA_ASIO_FILE_MAGIC;

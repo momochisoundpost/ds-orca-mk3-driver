@@ -1907,7 +1907,7 @@ STDMETHODIMP_(NTSTATUS) CDsOrcaWaveRtMiniport::NewStream(
     }
     KeReleaseSpinLock(&mixer->Lock, oldIrql);
 
-    streamObj = new (NonPagedPoolNx, DSORCA_POOL_TAG) CDsOrcaWaveRtStream(
+    streamObj = new (NonPagedPool, DSORCA_POOL_TAG) CDsOrcaWaveRtStream(
         m_DevExt,
         PortStream,
         Capture,
@@ -1972,7 +1972,7 @@ extern "C" NTSTATUS CreateMiniportWaveRT_DsOrca(
     }
     *UnknownMiniport = NULL;
 
-    miniport = new (NonPagedPoolNx, DSORCA_POOL_TAG) CDsOrcaWaveRtMiniport(DevExt);
+    miniport = new (NonPagedPool, DSORCA_POOL_TAG) CDsOrcaWaveRtMiniport(DevExt);
     if (miniport == NULL) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }

@@ -24,8 +24,7 @@ void* __cdecl operator new(size_t size, POOL_TYPE poolType, ULONG tag) noexcept
 {
 #pragma warning(push)
 #pragma warning(disable : 4996)
-    POOL_TYPE nxPool = (poolType == NonPagedPool) ? NonPagedPoolNx : poolType;
-    PVOID ptr = ExAllocatePoolWithTag(nxPool, size, tag);
+    PVOID ptr = ExAllocatePoolWithTag(poolType, size, tag);
 #pragma warning(pop)
     if (ptr != NULL) {
         RtlZeroMemory(ptr, size);
@@ -642,7 +641,7 @@ extern "C" NTSTATUS DsOrcaStartDevice(
     if (!devExt->SubdevicesRegistered) {
         status = PcNewPort(&portTopo, CLSID_PortTopology);
         if (NT_SUCCESS(status)) {
-            status = CreateMiniportTopology_DsOrca(&miniTopo, NULL, NonPagedPoolNx, devExt);
+            status = CreateMiniportTopology_DsOrca(&miniTopo, NULL, NonPagedPool, devExt);
         }
         if (NT_SUCCESS(status)) {
             status = portTopo->Init(DeviceObject, Irp, miniTopo, NULL, ResourceList);
@@ -655,7 +654,7 @@ extern "C" NTSTATUS DsOrcaStartDevice(
             status = PcNewPort(&portWave, CLSID_PortWaveRT);
         }
         if (NT_SUCCESS(status)) {
-            status = CreateMiniportWaveRT_DsOrca(&miniWave, NULL, NonPagedPoolNx, devExt);
+            status = CreateMiniportWaveRT_DsOrca(&miniWave, NULL, NonPagedPool, devExt);
         }
         if (NT_SUCCESS(status)) {
             status = portWave->Init(DeviceObject, Irp, miniWave, NULL, ResourceList);
@@ -814,7 +813,7 @@ extern "C" NTSTATUS DsOrcaAddDevice(
         return status;
     }
 
-    pwrMgmt = new (NonPagedPoolNx, DSORCA_POOL_TAG) CDsOrcaPowerManagement(devExt);
+    pwrMgmt = new (NonPagedPool, DSORCA_POOL_TAG) CDsOrcaPowerManagement(devExt);
     if (pwrMgmt != NULL) {
         (VOID)PcRegisterAdapterPowerManagement(static_cast<PUNKNOWN>(pwrMgmt), fdo);
         pwrMgmt->Release();

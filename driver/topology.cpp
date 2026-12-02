@@ -938,7 +938,7 @@ extern "C" NTSTATUS CreateMiniportTopology_DsOrca(
     }
     *UnknownMiniport = NULL;
 
-    miniport = new (NonPagedPoolNx, DSORCA_POOL_TAG) CDsOrcaTopologyMiniport(DevExt);
+    miniport = new (NonPagedPool, DSORCA_POOL_TAG) CDsOrcaTopologyMiniport(DevExt);
     if (miniport == NULL) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
