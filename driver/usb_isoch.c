@@ -116,21 +116,22 @@ static VOID DsOrcaIsochProcessCompletedOutUrb(
 {
     ULONG i;
 
-    if (NT_SUCCESS(IrpStatus) && USBD_SUCCESS(Ctx->Urb->UrbHeader.Status)) {
+    if (IrpStatus != STATUS_CANCELLED &&
+        InterlockedCompareExchange(&Engine->Stopping, 0, 0) == 0) {
         ULONG frames = Ctx->Urb->UrbIsochronousTransfer.TransferBufferLength / 6u;
         if (frames > 0u) {
             InterlockedAdd64(&Engine->PlaybackFrames, (LONG64)frames);
         }
-        for (i = 0u; i < Ctx->Urb->UrbIsochronousTransfer.NumberOfPackets; ++i) {
-            if (!USBD_SUCCESS(Ctx->Urb->UrbIsochronousTransfer.IsoPacket[i].Status)) {
-                if (InterlockedCompareExchange(&Engine->Stopping, 0, 0) == 0) {
+
+        if (NT_SUCCESS(IrpStatus) && USBD_SUCCESS(Ctx->Urb->UrbHeader.Status)) {
+            for (i = 0u; i < Ctx->Urb->UrbIsochronousTransfer.NumberOfPackets; ++i) {
+                if (!USBD_SUCCESS(Ctx->Urb->UrbIsochronousTransfer.IsoPacket[i].Status)) {
                     InterlockedIncrement(&Engine->XrunCount);
                 }
             }
+        } else {
+            InterlockedIncrement(&Engine->XrunCount);
         }
-    } else if (IrpStatus != STATUS_CANCELLED &&
-               InterlockedCompareExchange(&Engine->Stopping, 0, 0) == 0) {
-        InterlockedIncrement(&Engine->XrunCount);
     }
 }
 

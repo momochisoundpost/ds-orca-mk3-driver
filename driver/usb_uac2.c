@@ -1201,6 +1201,31 @@ NTSTATUS DsOrcaUsbSetSampleRate(
     return status;
 }
 
+VOID DsOrcaUsbRefreshSafeModeIfWdmOnly(
+    _Inout_ PDSORCA_USB_ENGINE Engine
+    )
+{
+    ULONG desiredDepth;
+
+    if (Engine == NULL || Engine->LowerDo == NULL) {
+        return;
+    }
+
+    KeWaitForSingleObject(&Engine->ControlMutex, Executive, KernelMode, FALSE, NULL);
+    desiredDepth = (InterlockedCompareExchange(&Engine->SafeModeEnabled, 0, 0) != 0)
+        ? DSORCA_URB_RING_MAX_DEPTH
+        : DSORCA_URB_RING_NORMAL_DEPTH;
+
+    if (InterlockedCompareExchange(&Engine->DeviceRemoved, 0, 0) == 0 &&
+        !Engine->AsioActive &&
+        InterlockedCompareExchange(&Engine->IsochRunning, 0, 0) != 0 &&
+        Engine->ActiveRingDepth != desiredDepth) {
+        DsOrcaIsochStopAndDrainLocked(Engine);
+        (VOID)DsOrcaIsochStartLocked(Engine);
+    }
+    KeReleaseMutex(&Engine->ControlMutex, FALSE);
+}
+
 NTSTATUS DsOrcaUsbControlRequest(
     _Inout_ PDSORCA_USB_ENGINE Engine,
     _In_ UCHAR Request,

@@ -250,7 +250,7 @@ static NTSTATUS DsOrcaAsioIoctlGetCaps(
     }
 
     ULONG safeExtra = (InterlockedCompareExchange(&DevExt->UsbEngine.SafeModeEnabled, 0, 0) != 0)
-        ? ((rate * 4u + 999u) / 1000u)
+        ? ((rate * (DSORCA_URB_RING_MAX_DEPTH - DSORCA_URB_RING_NORMAL_DEPTH) + 999u) / 1000u)
         : 0u;
 
     caps->input_channels = DSORCA_NUM_IN_CHANNELS;
@@ -773,7 +773,7 @@ static NTSTATUS DsOrcaAsioIoctlGetDeviceInfo(
     info->product_id = usb->ProductId;
     info->bcd_device = usb->BcdDevice;
     info->usb_speed_high = 1u;
-    info->driver_version_packed = 0x00010100u;
+    info->driver_version_packed = DSORCA_DRIVER_VERSION_PACKED;
     info->safe_mode_enabled = safeMode;
     info->asio_client_open = (InterlockedCompareExchange((volatile LONG*)&asio->ClientOpen, 0, 0) != 0) ? 1u : 0u;
     info->asio_streaming = (InterlockedCompareExchange((volatile LONG*)&asio->Active, 0, 0) != 0) ? 1u : 0u;
@@ -806,7 +806,13 @@ static NTSTATUS DsOrcaAsioIoctlSetSafeMode(
     }
 
     req = (const DSORCA_SAFE_MODE_REQ*)SysBuf;
-    InterlockedExchange(&DevExt->UsbEngine.SafeModeEnabled, req->safe_mode_enabled ? 1 : 0);
+    {
+        LONG newSafe = req->safe_mode_enabled ? 1 : 0;
+        LONG oldSafe = InterlockedExchange(&DevExt->UsbEngine.SafeModeEnabled, newSafe);
+        if (oldSafe != newSafe) {
+            DsOrcaUsbRefreshSafeModeIfWdmOnly(&DevExt->UsbEngine);
+        }
+    }
     return STATUS_SUCCESS;
 }
 

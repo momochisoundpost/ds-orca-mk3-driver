@@ -219,18 +219,44 @@ VOID CDsOrcaTopologyMiniport::QueryInitialFeatureUnitRanges()
             KeReleaseSpinLock(&mixer->Lock, oldIrql);
         }
 
+        BOOLEAN gotL = FALSE;
+        BOOLEAN gotR = FALSE;
+        INT16 curVolL = 0;
+        INT16 curVolR = 0;
+
         if (NT_SUCCESS(DsOrcaUsbSetFeatureControl(
                 engine, engine->Desc.fu_playback_id, DSORCA_UAC2_FU_VOLUME_CONTROL,
-                1u, &curVol, sizeof(curVol), FALSE))) {
-            KeAcquireSpinLock(&mixer->Lock, &oldIrql);
-            mixer->Topology.PlaybackVolKs[0] = ((LONG)curVol) * 256L;
-            KeReleaseSpinLock(&mixer->Lock, oldIrql);
+                1u, &curVolL, sizeof(curVolL), FALSE))) {
+            gotL = TRUE;
         }
         if (NT_SUCCESS(DsOrcaUsbSetFeatureControl(
                 engine, engine->Desc.fu_playback_id, DSORCA_UAC2_FU_VOLUME_CONTROL,
-                2u, &curVol, sizeof(curVol), FALSE))) {
+                2u, &curVolR, sizeof(curVolR), FALSE))) {
+            gotR = TRUE;
+        }
+        if (gotL && gotR && curVolL != curVolR) {
+            INT16 eqVol = (curVolL > curVolR) ? curVolL : curVolR;
+            INT16 vL = eqVol;
+            INT16 vR = eqVol;
+            if (curVolL != eqVol && NT_SUCCESS(DsOrcaUsbSetFeatureControl(
+                    engine, engine->Desc.fu_playback_id, DSORCA_UAC2_FU_VOLUME_CONTROL,
+                    1u, &vL, sizeof(vL), TRUE))) {
+                curVolL = eqVol;
+            }
+            if (curVolR != eqVol && NT_SUCCESS(DsOrcaUsbSetFeatureControl(
+                    engine, engine->Desc.fu_playback_id, DSORCA_UAC2_FU_VOLUME_CONTROL,
+                    2u, &vR, sizeof(vR), TRUE))) {
+                curVolR = eqVol;
+            }
+        }
+        if (gotL || gotR) {
             KeAcquireSpinLock(&mixer->Lock, &oldIrql);
-            mixer->Topology.PlaybackVolKs[1] = ((LONG)curVol) * 256L;
+            if (gotL) {
+                mixer->Topology.PlaybackVolKs[0] = ((LONG)curVolL) * 256L;
+            }
+            if (gotR) {
+                mixer->Topology.PlaybackVolKs[1] = ((LONG)curVolR) * 256L;
+            }
             KeReleaseSpinLock(&mixer->Lock, oldIrql);
         }
         if (NT_SUCCESS(DsOrcaUsbSetFeatureControl(
@@ -315,11 +341,21 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
     KeReleaseSpinLock(&mixer->Lock, oldIrql);
 
     if (PropertyRequest->Verb & KSPROPERTY_TYPE_BASICSUPPORT) {
-        typedef struct _DSORCA_VOL_BASICSUPPORT {
+        typedef struct _DSORCA_VOL_BASICSUPPORT_MONO {
             KSPROPERTY_DESCRIPTION   Desc;
             KSPROPERTY_MEMBERSHEADER Header;
             KSPROPERTY_STEPPING_LONG Step;
-        } DSORCA_VOL_BASICSUPPORT;
+        } DSORCA_VOL_BASICSUPPORT_MONO;
+
+        typedef struct _DSORCA_VOL_BASICSUPPORT_STEREO {
+            KSPROPERTY_DESCRIPTION   Desc;
+            KSPROPERTY_MEMBERSHEADER Header;
+            KSPROPERTY_STEPPING_LONG Step[2];
+        } DSORCA_VOL_BASICSUPPORT_STEREO;
+
+        ULONG fullSize = isCapture
+            ? (ULONG)sizeof(DSORCA_VOL_BASICSUPPORT_MONO)
+            : (ULONG)sizeof(DSORCA_VOL_BASICSUPPORT_STEREO);
 
         if (PropertyRequest->ValueSize == sizeof(ULONG)) {
             status = DsOrcaValidateValueBuffer(PropertyRequest, sizeof(ULONG));
@@ -338,7 +374,7 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
             }
             RtlZeroMemory(desc, sizeof(*desc));
             desc->AccessFlags = KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT;
-            desc->DescriptionSize = sizeof(DSORCA_VOL_BASICSUPPORT);
+            desc->DescriptionSize = fullSize;
             desc->PropTypeSet.Set = KSPROPTYPESETID_General;
             desc->PropTypeSet.Id = VT_I4;
             desc->MembersListCount = 1u;
@@ -346,16 +382,16 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
             return STATUS_SUCCESS;
         }
 
-        status = DsOrcaValidateValueBuffer(PropertyRequest, sizeof(DSORCA_VOL_BASICSUPPORT));
+        status = DsOrcaValidateValueBuffer(PropertyRequest, fullSize);
         if (!NT_SUCCESS(status)) {
             return status;
         }
 
-        {
-            DSORCA_VOL_BASICSUPPORT* bs = (DSORCA_VOL_BASICSUPPORT*)PropertyRequest->Value;
+        if (isCapture) {
+            DSORCA_VOL_BASICSUPPORT_MONO* bs = (DSORCA_VOL_BASICSUPPORT_MONO*)PropertyRequest->Value;
             RtlZeroMemory(bs, sizeof(*bs));
             bs->Desc.AccessFlags = KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT;
-            bs->Desc.DescriptionSize = sizeof(DSORCA_VOL_BASICSUPPORT);
+            bs->Desc.DescriptionSize = sizeof(*bs);
             bs->Desc.PropTypeSet.Set = KSPROPTYPESETID_General;
             bs->Desc.PropTypeSet.Id = VT_I4;
             bs->Desc.MembersListCount = 1u;
@@ -363,15 +399,33 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
             bs->Header.MembersFlags = KSPROPERTY_MEMBER_STEPPEDRANGES;
             bs->Header.MembersSize = sizeof(KSPROPERTY_STEPPING_LONG);
             bs->Header.MembersCount = 1u;
-            bs->Header.Flags = (PropertyRequest->Node == DSORCA_TOPO_NODE_CAP_VOLUME)
-                ? KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_UNIFORM
-                : (KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL |
-                   KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_UNIFORM);
+            bs->Header.Flags = KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_UNIFORM;
 
             bs->Step.SteppingDelta = (ULONG)stepKs;
             bs->Step.Bounds.SignedMinimum = minKs;
             bs->Step.Bounds.SignedMaximum = maxKs;
-            PropertyRequest->ValueSize = sizeof(DSORCA_VOL_BASICSUPPORT);
+            PropertyRequest->ValueSize = sizeof(*bs);
+        } else {
+            DSORCA_VOL_BASICSUPPORT_STEREO* bs = (DSORCA_VOL_BASICSUPPORT_STEREO*)PropertyRequest->Value;
+            RtlZeroMemory(bs, sizeof(*bs));
+            bs->Desc.AccessFlags = KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT;
+            bs->Desc.DescriptionSize = sizeof(*bs);
+            bs->Desc.PropTypeSet.Set = KSPROPTYPESETID_General;
+            bs->Desc.PropTypeSet.Id = VT_I4;
+            bs->Desc.MembersListCount = 1u;
+
+            bs->Header.MembersFlags = KSPROPERTY_MEMBER_STEPPEDRANGES;
+            bs->Header.MembersSize = sizeof(KSPROPERTY_STEPPING_LONG);
+            bs->Header.MembersCount = 2u;
+            bs->Header.Flags = KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL;
+
+            bs->Step[0].SteppingDelta = (ULONG)stepKs;
+            bs->Step[0].Bounds.SignedMinimum = minKs;
+            bs->Step[0].Bounds.SignedMaximum = maxKs;
+            bs->Step[1].SteppingDelta = (ULONG)stepKs;
+            bs->Step[1].Bounds.SignedMinimum = minKs;
+            bs->Step[1].Bounds.SignedMaximum = maxKs;
+            PropertyRequest->ValueSize = sizeof(*bs);
         }
         return STATUS_SUCCESS;
     }
@@ -386,6 +440,15 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
     }
 
     if (PropertyRequest->Verb & KSPROPERTY_TYPE_GET) {
+        if (isCapture) {
+            if (channel != 0) {
+                return STATUS_INVALID_PARAMETER;
+            }
+        } else {
+            if (channel < 0 || channel >= 2) {
+                return STATUS_INVALID_PARAMETER;
+            }
+        }
         ULONG chIdx = (channel == 1) ? 1u : 0u;
         BOOLEAN useSoft;
         LONG cachedKs;
@@ -437,6 +500,15 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
     }
 
     if (PropertyRequest->Verb & KSPROPERTY_TYPE_SET) {
+        if (isCapture) {
+            if (channel != 0 && channel != -1) {
+                return STATUS_INVALID_PARAMETER;
+            }
+        } else {
+            if (channel < -1 || channel >= 2) {
+                return STATUS_INVALID_PARAMETER;
+            }
+        }
         LONG reqKs = DsOrcaClampLong(*(PLONG)PropertyRequest->Value, minKs, maxKs);
         INT16 vol16 = (INT16)(reqKs / 256L);
         ULONG q15 = DsOrcaTopologyDbKsToQ15(reqKs);
