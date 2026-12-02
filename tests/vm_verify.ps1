@@ -1,17 +1,17 @@
 <#
 .SYNOPSIS
-    Automated & interactive verification harness for DS-ORCA MK3 on Windows 8.1 x64 VM.
+    Automated & interactive verification harness for DS-ORCA MK3 on Windows 7 / 8.1 / 10 / 11 (x64 / x86).
 
-    .DESCRIPTION
-    PowerShell 4.0-compatible verification script designed for Windows 8.1 x64 (Build 9600)
-    under Test Signing and Driver Verifier (ds_orca_uac2.sys):
-      1. Stages dist\ds-orca-mk3-driver (including ds_orca_panel.exe) and test binaries to C:\Temp\ds_orca_verify.
-      2. Runs ds_orca_panel.exe --self-test inside the VM.
+.DESCRIPTION
+    PowerShell 2.0+ compatible verification script designed for Windows 7 RTM (Build 7600)
+    through Windows 11 (x64 and x86) under Test Signing and Driver Verifier (ds_orca_uac2.sys):
+      1. Stages the 12-file dist\ds-orca-mk3-driver (with x64\ and x86\ subfolders) and test binaries to C:\Temp\ds_orca_verify.
+      2. Runs architecture-appropriate ds_orca_panel.exe --self-test inside the VM.
       3. Optionally configures Driver Verifier (-SetupVerifier) and reports whether reboot is required.
       4. Runs install.bat --no-launch, verifies panel installation/registry, and launches ds_orca_panel.exe --minimized.
       5. Verifies MI_00 -> ds_orca_uac2 and MI_03 -> HidUsb via Win32_PnPEntity.
       6. Verifies WASAPI endpoints Speakers & Line (DS-ORCA MK3) and live capture packets (EP 0x81).
-      7. Runs continuous WASAPI Shared playback concurrently with ASIO 64-bit (44.1/48/96 kHz) & 32-bit WOW64.
+      7. Runs continuous WASAPI Shared playback concurrently with native ASIO (44.1/48/96 kHz) and WOW64 32-bit ASIO (on x64).
       8. Runs TerminateProcess crash-recovery test during concurrent WASAPI + ASIO streaming.
       9. Unless -NonInteractive, prompts for USB surprise unplug/replug and Sleep/Resume recovery tests.
       10. Audits verifier /query and System Event Log for bugchecks or ds_orca_uac2 errors.
@@ -42,9 +42,11 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ([string]::IsNullOrEmpty($SourceRoot)) {
-    $SourceRoot = Split-Path -Parent $PSScriptRoot
+    $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+    $SourceRoot = Split-Path -Parent $scriptDir
 }
 
+$script:IsX64 = ([IntPtr]::Size -eq 8)
 $script:LogFiles = @()
 
 function Initialize-Logging {
@@ -163,14 +165,27 @@ function Stage-VerificationFiles {
     Write-Log -Message "Staging verification payload from '$SrcRoot' to '$DstStageDir'..." -Level 'STEP' -Color Cyan
 
     $srcDist = Join-Path $SrcRoot 'dist\ds-orca-mk3-driver'
+    $dstDist = Join-Path $DstStageDir 'dist\ds-orca-mk3-driver'
+
+    $srcTools = @()
+    $dstTools = @()
     $srcAsio64 = Join-Path $SrcRoot 'build\asio_host_test64.exe'
     $srcAsio32 = Join-Path $SrcRoot 'build\asio_host_test32.exe'
-    $srcWasapi = Join-Path $SrcRoot 'build\wasapi_player64.exe'
+    $srcWasapi64 = Join-Path $SrcRoot 'build\wasapi_player64.exe'
+    $srcWasapi32 = Join-Path $SrcRoot 'build\wasapi_player32.exe'
 
-    $dstDist = Join-Path $DstStageDir 'dist\ds-orca-mk3-driver'
     $dstAsio64 = Join-Path $DstStageDir 'asio_host_test64.exe'
     $dstAsio32 = Join-Path $DstStageDir 'asio_host_test32.exe'
-    $dstWasapi = Join-Path $DstStageDir 'wasapi_player64.exe'
+    $dstWasapi64 = Join-Path $DstStageDir 'wasapi_player64.exe'
+    $dstWasapi32 = Join-Path $DstStageDir 'wasapi_player32.exe'
+
+    if ($script:IsX64) {
+        $srcTools = @($srcAsio64, $srcAsio32, $srcWasapi64)
+        $dstTools = @($dstAsio64, $dstAsio32, $dstWasapi64)
+    } else {
+        $srcTools = @($srcAsio32, $srcWasapi32)
+        $dstTools = @($dstAsio32, $dstWasapi32)
+    }
 
     $resolvedSrc = (Resolve-Path -LiteralPath $SrcRoot).ProviderPath.TrimEnd('\')
     $resolvedDst = (Resolve-Path -LiteralPath $DstStageDir).ProviderPath.TrimEnd('\')
@@ -178,7 +193,10 @@ function Stage-VerificationFiles {
     if ($resolvedSrc -ieq $resolvedDst) {
         Write-Log -Message "Running directly from stage directory; verifying staged files..." -Level 'INFO'
     } else {
-        foreach ($reqPath in @($srcDist, $srcAsio64, $srcAsio32, $srcWasapi)) {
+        if (-not (Test-Path -LiteralPath $srcDist)) {
+            throw "Missing required source artifact: $srcDist (run scripts\build_dist.ps1 first)."
+        }
+        foreach ($reqPath in $srcTools) {
             if (-not (Test-Path -LiteralPath $reqPath)) {
                 throw "Missing required source artifact: $reqPath (run scripts\build_dist.ps1 first)."
             }
@@ -188,55 +206,88 @@ function Stage-VerificationFiles {
         }
         New-Item -ItemType Directory -Path $dstDist -Force | Out-Null
         Copy-Item -Path (Join-Path $srcDist '*') -Destination $dstDist -Recurse -Force
-        Copy-Item -LiteralPath $srcAsio64 -Destination $dstAsio64 -Force
-        Copy-Item -LiteralPath $srcAsio32 -Destination $dstAsio32 -Force
-        Copy-Item -LiteralPath $srcWasapi -Destination $dstWasapi -Force
+        for ($i = 0; $i -lt $srcTools.Count; $i++) {
+            Copy-Item -LiteralPath $srcTools[$i] -Destination $dstTools[$i] -Force
+        }
     }
 
     $requiredStaged = @(
         (Join-Path $dstDist 'install.bat'),
         (Join-Path $dstDist 'uninstall.bat'),
         (Join-Path $dstDist 'ds_orca_uac2.inf'),
-        (Join-Path $dstDist 'ds_orca_uac2.sys'),
         (Join-Path $dstDist 'ds_orca_uac2.cat'),
         (Join-Path $dstDist 'ds_orca_asio64.dll'),
         (Join-Path $dstDist 'ds_orca_asio32.dll'),
-        (Join-Path $dstDist 'ds_orca_panel.exe'),
         (Join-Path $dstDist 'ds_orca_test_root.cer'),
-        $dstAsio64,
-        $dstAsio32,
-        $dstWasapi
-    )
+        (Join-Path $dstDist 'ds_orca_test_root_sha1.cer'),
+        (Join-Path $dstDist 'x64\ds_orca_uac2.sys'),
+        (Join-Path $dstDist 'x64\ds_orca_panel.exe'),
+        (Join-Path $dstDist 'x86\ds_orca_uac2.sys'),
+        (Join-Path $dstDist 'x86\ds_orca_panel.exe')
+    ) + $dstTools
     foreach ($f in $requiredStaged) {
         if (-not (Test-Path -LiteralPath $f)) {
             throw "Missing staged artifact: $f"
         }
     }
 
-    Write-Log -Message "[PASS] Staged driver bundle and verification EXEs to $DstStageDir" -Level 'PASS' -Color Green
+    Write-Log -Message "[PASS] Staged 12-file driver bundle and verification EXEs to $DstStageDir" -Level 'PASS' -Color Green
+    if ($script:IsX64) {
+        return @{
+            DistDir    = $dstDist
+            InstallBat = (Join-Path $dstDist 'install.bat')
+            UninstBat  = (Join-Path $dstDist 'uninstall.bat')
+            PanelExe   = (Join-Path $dstDist 'x64\ds_orca_panel.exe')
+            AsioNative = $dstAsio64
+            AsioWow64  = $dstAsio32
+            WasapiExe  = $dstWasapi64
+        }
+    } else {
+        return @{
+            DistDir    = $dstDist
+            InstallBat = (Join-Path $dstDist 'install.bat')
+            UninstBat  = (Join-Path $dstDist 'uninstall.bat')
+            PanelExe   = (Join-Path $dstDist 'x86\ds_orca_panel.exe')
+            AsioNative = $dstAsio32
+            AsioWow64  = $null
+            WasapiExe  = $dstWasapi32
+        }
+    }
+}
+
+function Open-LocalMachineRegistryRoot {
+    $hasRegistryView = $null -ne ('Microsoft.Win32.RegistryView' -as [type])
+    if ($hasRegistryView) {
+        $regView = if ($script:IsX64) {
+            [Microsoft.Win32.RegistryView]::Registry64
+        } else {
+            [Microsoft.Win32.RegistryView]::Registry32
+        }
+        $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+            [Microsoft.Win32.RegistryHive]::LocalMachine,
+            $regView)
+        return @{
+            Key            = $key
+            CloseOnDispose = $true
+        }
+    }
     return @{
-        DistDir    = $dstDist
-        InstallBat = (Join-Path $dstDist 'install.bat')
-        UninstBat  = (Join-Path $dstDist 'uninstall.bat')
-        PanelExe   = (Join-Path $dstDist 'ds_orca_panel.exe')
-        Asio64     = $dstAsio64
-        Asio32     = $dstAsio32
-        Wasapi64   = $dstWasapi
+        Key            = [Microsoft.Win32.Registry]::LocalMachine
+        CloseOnDispose = $false
     }
 }
 
 function Test-PanelInstalled {
-    $progFiles64 = if (-not [string]::IsNullOrEmpty($env:ProgramW6432)) { $env:ProgramW6432 } else { $env:ProgramFiles }
-    $expectedPanelExe = Join-Path $progFiles64 'DS-ORCA MK3\ds_orca_panel.exe'
+    $progFilesNative = if ($script:IsX64 -and -not [string]::IsNullOrEmpty($env:ProgramW6432)) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    $expectedPanelExe = Join-Path $progFilesNative 'DS-ORCA MK3\ds_orca_panel.exe'
     if (-not (Test-Path -LiteralPath $expectedPanelExe)) {
         throw "Control panel executable not installed at $expectedPanelExe"
     }
 
-    $hklm64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
-        [Microsoft.Win32.RegistryHive]::LocalMachine,
-        [Microsoft.Win32.RegistryView]::Registry64)
+    $regHandle = Open-LocalMachineRegistryRoot
+    $hklm = $regHandle.Key
     try {
-        $appKey = $hklm64.OpenSubKey('Software\DS-ORCA-MK3', $false)
+        $appKey = $hklm.OpenSubKey('Software\DS-ORCA-MK3', $false)
         if ($null -eq $appKey) {
             throw "Missing HKLM\Software\DS-ORCA-MK3 registry key."
         }
@@ -246,7 +297,7 @@ function Test-PanelInstalled {
             throw "HKLM\Software\DS-ORCA-MK3\PanelPath mismatch: got '$panelPathVal', expected '$expectedPanelExe'."
         }
 
-        $runKey = $hklm64.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $false)
+        $runKey = $hklm.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $false)
         if ($null -eq $runKey) {
             throw "Missing HKLM\Software\Microsoft\Windows\CurrentVersion\Run registry key."
         }
@@ -258,7 +309,9 @@ function Test-PanelInstalled {
         }
     }
     finally {
-        $hklm64.Close()
+        if ($regHandle.CloseOnDispose) {
+            $hklm.Close()
+        }
     }
 
     Write-Log -Message "[PASS] Panel installed at '$expectedPanelExe' with PanelPath and Run autostart registered" -Level 'PASS' -Color Green
@@ -266,8 +319,8 @@ function Test-PanelInstalled {
 }
 
 function Test-PanelUninstalled {
-    $progFiles64 = if (-not [string]::IsNullOrEmpty($env:ProgramW6432)) { $env:ProgramW6432 } else { $env:ProgramFiles }
-    $panelDir = Join-Path $progFiles64 'DS-ORCA MK3'
+    $progFilesNative = if ($script:IsX64 -and -not [string]::IsNullOrEmpty($env:ProgramW6432)) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    $panelDir = Join-Path $progFilesNative 'DS-ORCA MK3'
     if (Test-Path -LiteralPath $panelDir) {
         throw "Control panel directory still exists after uninstall: $panelDir"
     }
@@ -277,16 +330,15 @@ function Test-PanelUninstalled {
         throw "ds_orca_panel.exe process still running after uninstall (PIDs: $pids)."
     }
 
-    $hklm64 = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
-        [Microsoft.Win32.RegistryHive]::LocalMachine,
-        [Microsoft.Win32.RegistryView]::Registry64)
+    $regHandle = Open-LocalMachineRegistryRoot
+    $hklm = $regHandle.Key
     try {
-        $appKey = $hklm64.OpenSubKey('Software\DS-ORCA-MK3', $false)
+        $appKey = $hklm.OpenSubKey('Software\DS-ORCA-MK3', $false)
         if ($null -ne $appKey) {
             $appKey.Close()
             throw "HKLM\Software\DS-ORCA-MK3 registry key still exists after uninstall."
         }
-        $runKey = $hklm64.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $false)
+        $runKey = $hklm.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $false)
         if ($null -ne $runKey) {
             $runVal = $runKey.GetValue('DS-ORCA MK3 Control Panel')
             $runKey.Close()
@@ -296,7 +348,9 @@ function Test-PanelUninstalled {
         }
     }
     finally {
-        $hklm64.Close()
+        if ($regHandle.CloseOnDispose) {
+            $hklm.Close()
+        }
     }
 
     Write-Log -Message "[PASS] Control panel stopped, directory '$panelDir' deleted, and registry entries removed" -Level 'PASS' -Color Green
@@ -399,7 +453,8 @@ function Clear-PreExistingDriverPackages {
 
     $infDir = Join-Path $env:SystemRoot 'INF'
     if (Test-Path -LiteralPath $infDir) {
-        $infMatches = @(Get-ChildItem -LiteralPath $infDir -Filter 'oem*.inf' -File -ErrorAction SilentlyContinue |
+        $infMatches = @(Get-ChildItem -LiteralPath $infDir -Filter 'oem*.inf' -ErrorAction SilentlyContinue |
+            Where-Object { -not $_.PSIsContainer } |
             Select-String -Pattern 'ds_orca_uac2\.sys|Dolphin Sound' -List -ErrorAction SilentlyContinue)
         foreach ($m in $infMatches) {
             $oemName = $m.Filename.ToLowerInvariant()
@@ -461,7 +516,8 @@ function Start-BackgroundWasapiPlay {
         }
     }
 
-    Write-Log -Message "Starting background wasapi_player64.exe --play --seconds $Seconds ($Tag)..." -Level 'STEP' -Color Cyan
+    $wasapiLeaf = Split-Path -Leaf $WasapiExe
+    Write-Log -Message "Starting background $wasapiLeaf --play --seconds $Seconds ($Tag)..." -Level 'STEP' -Color Cyan
     $proc = Start-Process `
         -FilePath $WasapiExe `
         -ArgumentList @('--play', '--seconds', "$Seconds", '--ready-file', "`"$readyFile`"") `
@@ -607,13 +663,16 @@ try {
     Assert-Administrator
     Initialize-Logging -PrimaryStageDir $StageDir -ExtraLogPath $LogPath
 
-    Write-Log -Message "=== DS-ORCA MK3 Windows 8.1 x64 Verification Harness ===" -Level 'INFO' -Color White
-    Write-Log -Message ("PowerShell={0} OS={1} StageDir={2} NonInteractive={3}" -f $PSVersionTable.PSVersion, [System.Environment]::OSVersion.VersionString, $StageDir, [bool]$NonInteractive) -Level 'INFO'
+    $archLabel = if ($script:IsX64) { 'x64' } else { 'x86' }
+    Write-Log -Message "=== DS-ORCA MK3 Windows 7 / 8.1 / 10 / 11 (x64 / x86) Verification Harness ===" -Level 'INFO' -Color White
+    Write-Log -Message ("Arch={0} PowerShell={1} OS={2} StageDir={3} NonInteractive={4}" -f $archLabel, $PSVersionTable.PSVersion, [System.Environment]::OSVersion.VersionString, $StageDir, [bool]$NonInteractive) -Level 'INFO'
 
     # Check Test Signing status
     $bcd = Invoke-NativeLogged -FilePath 'bcdedit.exe' -Arguments @('/enum', '{current}') -Description 'Check bcdedit testsigning state' -AllowNonZero
     if ($bcd.Text -match 'testsigning\s+Yes') {
         Write-Log -Message "[PASS] bcdedit testsigning = Yes" -Level 'PASS' -Color Green
+    } elseif (-not $script:IsX64) {
+        Write-Log -Message "[INFO] bcdedit testsigning != Yes (not required on 32-bit x86 once root cert is trusted)." -Level 'INFO' -Color Cyan
     } else {
         Write-Log -Message "[WARN] bcdedit testsigning does NOT appear to be Yes; driver load may fail." -Level 'WARN' -Color Yellow
     }
@@ -646,18 +705,20 @@ try {
     Wait-DsOrcaPnpReady -TimeoutSeconds 15
 
     # 2. WASAPI Endpoints & Live Capture Packet Check (EP 0x81)
-    Wait-WasapiEndpointsActive -WasapiExe $staged.Wasapi64 -TimeoutSeconds 15
-    Invoke-NativeLogged -FilePath $staged.Wasapi64 -Arguments @('--verify-capture-live', '--seconds', '2') -Description 'Verify live WASAPI capture packets on Line (DS-ORCA MK3)' | Out-Null
+    Wait-WasapiEndpointsActive -WasapiExe $staged.WasapiExe -TimeoutSeconds 15
+    Invoke-NativeLogged -FilePath $staged.WasapiExe -Arguments @('--verify-capture-live', '--seconds', '2') -Description 'Verify live WASAPI capture packets on Line (DS-ORCA MK3)' | Out-Null
     Write-Log -Message "[PASS] Live capture packets verified (no EP 0x81 stall)" -Level 'PASS' -Color Green
 
-    # 3. Multi-Client Concurrent WASAPI Shared + ASIO (44.1 / 48 / 96 kHz + 32-bit WOW64)
-    $bgPlay1 = Start-BackgroundWasapiPlay -WasapiExe $staged.Wasapi64 -Seconds 45 -Tag 'multiclient' -WorkDir $StageDir
+    # 3. Multi-Client Concurrent WASAPI Shared + ASIO (44.1 / 48 / 96 kHz + 32-bit WOW64 on x64)
+    $bgPlay1 = Start-BackgroundWasapiPlay -WasapiExe $staged.WasapiExe -Seconds 45 -Tag 'multiclient' -WorkDir $StageDir
     $asioCases = @(
-        @{ Exe = $staged.Asio64; Args = @('--live', '--rate', '44100', '--buffer', '256', '--no-panel'); Desc = 'ASIO x64 live @ 44100 Hz (concurrent with WASAPI)' },
-        @{ Exe = $staged.Asio64; Args = @('--live', '--rate', '48000', '--buffer', '256', '--no-panel'); Desc = 'ASIO x64 live @ 48000 Hz (concurrent with WASAPI)' },
-        @{ Exe = $staged.Asio64; Args = @('--live', '--rate', '96000', '--buffer', '256', '--no-panel'); Desc = 'ASIO x64 live @ 96000 Hz (concurrent with WASAPI)' },
-        @{ Exe = $staged.Asio32; Args = @('--live', '--rate', '48000', '--buffer', '256', '--no-panel'); Desc = 'ASIO x86 WOW64 live @ 48000 Hz (concurrent with WASAPI)' }
+        @{ Exe = $staged.AsioNative; Args = @('--live', '--rate', '44100', '--buffer', '256', '--no-panel'); Desc = "ASIO $archLabel live @ 44100 Hz (concurrent with WASAPI)" },
+        @{ Exe = $staged.AsioNative; Args = @('--live', '--rate', '48000', '--buffer', '256', '--no-panel'); Desc = "ASIO $archLabel live @ 48000 Hz (concurrent with WASAPI)" },
+        @{ Exe = $staged.AsioNative; Args = @('--live', '--rate', '96000', '--buffer', '256', '--no-panel'); Desc = "ASIO $archLabel live @ 96000 Hz (concurrent with WASAPI)" }
     )
+    if ($null -ne $staged.AsioWow64) {
+        $asioCases += @{ Exe = $staged.AsioWow64; Args = @('--live', '--rate', '48000', '--buffer', '256', '--no-panel'); Desc = 'ASIO x86 WOW64 live @ 48000 Hz (concurrent with WASAPI)' }
+    }
     foreach ($case in $asioCases) {
         if ($bgPlay1.Process.HasExited) {
             throw "Background WASAPI playback stopped unexpectedly before $($case.Desc) (exit=$($bgPlay1.Process.ExitCode))."
@@ -672,16 +733,17 @@ try {
     $bgPlay1 = $null
 
     # 4. Crash Recovery Test (Review Focus #1: TerminateProcess on ASIO host mid-stream)
-    $bgPlay2 = Start-BackgroundWasapiPlay -WasapiExe $staged.Wasapi64 -Seconds 30 -Tag 'crashrec' -WorkDir $StageDir
+    $bgPlay2 = Start-BackgroundWasapiPlay -WasapiExe $staged.WasapiExe -Seconds 30 -Tag 'crashrec' -WorkDir $StageDir
     $crashOutLog = Join-Path $StageDir 'asio_crash.out.log'
     $crashErrLog = Join-Path $StageDir 'asio_crash.err.log'
     foreach ($f in @($crashOutLog, $crashErrLog)) {
         if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     }
 
-    Write-Log -Message "==> Launch asio_host_test64.exe --live --rate 48000 --hold 10000 --no-panel (will TerminateProcess)" -Level 'STEP' -Color Cyan
+    $nativeAsioLeaf = Split-Path -Leaf $staged.AsioNative
+    Write-Log -Message "==> Launch $nativeAsioLeaf --live --rate 48000 --hold 10000 --no-panel (will TerminateProcess)" -Level 'STEP' -Color Cyan
     $crashProc = Start-Process `
-        -FilePath $staged.Asio64 `
+        -FilePath $staged.AsioNative `
         -ArgumentList @('--live', '--rate', '48000', '--hold', '10000', '--no-panel') `
         -WorkingDirectory $StageDir `
         -RedirectStandardOutput $crashOutLog `
@@ -692,13 +754,13 @@ try {
 
     Start-Sleep -Seconds 2
     if ($crashProc.HasExited) {
-        throw "Crash-test target asio_host_test64 exited prematurely before kill (exit=$($crashProc.ExitCode))."
+        throw "Crash-test target $nativeAsioLeaf exited prematurely before kill (exit=$($crashProc.ExitCode))."
     }
     if ($bgPlay2.Process.HasExited) {
         throw "Background WASAPI playback stopped before ASIO TerminateProcess kill."
     }
 
-    Write-Log -Message "Force-killing asio_host_test64 PID=$($crashProc.Id) via Stop-Process -Force..." -Level 'INFO' -Color Yellow
+    Write-Log -Message "Force-killing $nativeAsioLeaf PID=$($crashProc.Id) via Stop-Process -Force..." -Level 'INFO' -Color Yellow
     Stop-Process -Id $crashProc.Id -Force
     $null = $crashProc.WaitForExit(5000)
 
@@ -708,7 +770,7 @@ try {
     }
     Write-Log -Message "[PASS] WASAPI playback survived ASIO host TerminateProcess cleanly" -Level 'PASS' -Color Green
 
-    Invoke-NativeLogged -FilePath $staged.Asio64 -Arguments @('--live', '--rate', '48000', '--no-panel') -Description 'Immediate ASIO reconnect after TerminateProcess' | Out-Null
+    Invoke-NativeLogged -FilePath $staged.AsioNative -Arguments @('--live', '--rate', '48000', '--no-panel') -Description 'Immediate ASIO reconnect after TerminateProcess' | Out-Null
     Write-Log -Message "[PASS] Immediate ASIO reconnect succeeded after crash cleanup" -Level 'PASS' -Color Green
 
     Complete-BackgroundWasapiPlay -HandleObj $bgPlay2 -TimeoutMs 45000 -Tag 'crashrec'
@@ -719,7 +781,7 @@ try {
         Write-Log -Message "[SKIP] Interactive USB hot-unplug and Sleep/Resume tests skipped (-NonInteractive)." -Level 'SKIP' -Color Yellow
     } else {
         Write-Log -Message "==> Interactive Test A: USB Surprise Removal & Reconnect (Review Focus #2)" -Level 'STEP' -Color Cyan
-        $bgPlay3 = Start-BackgroundWasapiPlay -WasapiExe $staged.Wasapi64 -Seconds 45 -Tag 'unplug' -WorkDir $StageDir
+        $bgPlay3 = Start-BackgroundWasapiPlay -WasapiExe $staged.WasapiExe -Seconds 45 -Tag 'unplug' -WorkDir $StageDir
         Read-Host "ACTION REQUIRED: Disconnect DS-ORCA MK3 USB device (VMware Removable Devices -> Disconnect) while audio plays, then press ENTER"
         Stop-BackgroundProcessSafe -HandleObj $bgPlay3
         $bgPlay3 = $null
@@ -734,17 +796,17 @@ try {
 
         Read-Host "ACTION REQUIRED: Reconnect DS-ORCA MK3 USB device, wait 3 seconds for Windows detection, then press ENTER"
         Wait-DsOrcaPnpReady -TimeoutSeconds 15
-        Wait-WasapiEndpointsActive -WasapiExe $staged.Wasapi64 -TimeoutSeconds 15
-        Invoke-NativeLogged -FilePath $staged.Wasapi64 -Arguments @('--verify-capture-live', '--seconds', '2') -Description 'Post-reconnect live capture verification' | Out-Null
-        Invoke-NativeLogged -FilePath $staged.Asio64 -Arguments @('--live', '--rate', '48000', '--no-panel') -Description 'Post-reconnect ASIO live check' | Out-Null
+        Wait-WasapiEndpointsActive -WasapiExe $staged.WasapiExe -TimeoutSeconds 15
+        Invoke-NativeLogged -FilePath $staged.WasapiExe -Arguments @('--verify-capture-live', '--seconds', '2') -Description 'Post-reconnect live capture verification' | Out-Null
+        Invoke-NativeLogged -FilePath $staged.AsioNative -Arguments @('--live', '--rate', '48000', '--no-panel') -Description 'Post-reconnect ASIO live check' | Out-Null
         Write-Log -Message "[PASS] Post-reconnect audio & ASIO recovery verified" -Level 'PASS' -Color Green
 
         Write-Log -Message "==> Interactive Test B: Sleep / Resume Persistence" -Level 'STEP' -Color Cyan
         Read-Host "ACTION REQUIRED: Put the VM/system to Sleep (or VMware Suspend -> Resume), wake it back up, then press ENTER"
         Wait-DsOrcaPnpReady -TimeoutSeconds 15
-        Wait-WasapiEndpointsActive -WasapiExe $staged.Wasapi64 -TimeoutSeconds 15
-        Invoke-NativeLogged -FilePath $staged.Wasapi64 -Arguments @('--verify-capture-live', '--seconds', '2') -Description 'Post-resume live capture verification' | Out-Null
-        Invoke-NativeLogged -FilePath $staged.Asio64 -Arguments @('--live', '--rate', '48000', '--no-panel') -Description 'Post-resume ASIO live check' | Out-Null
+        Wait-WasapiEndpointsActive -WasapiExe $staged.WasapiExe -TimeoutSeconds 15
+        Invoke-NativeLogged -FilePath $staged.WasapiExe -Arguments @('--verify-capture-live', '--seconds', '2') -Description 'Post-resume live capture verification' | Out-Null
+        Invoke-NativeLogged -FilePath $staged.AsioNative -Arguments @('--live', '--rate', '48000', '--no-panel') -Description 'Post-resume ASIO live check' | Out-Null
         Write-Log -Message "[PASS] Post-sleep/resume audio & ASIO recovery verified" -Level 'PASS' -Color Green
     }
 
