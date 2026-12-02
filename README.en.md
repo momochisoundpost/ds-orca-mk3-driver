@@ -107,6 +107,8 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
   - **Ableton Live** works cleanly with this driver; higher CPU utilization when running sessions at low buffer sizes is normal real-time ASIO behavior. Increase buffer size (e.g., `256`–`512 samples`) or enable **Safe Mode** for heavier projects.
 - **Virtual Machine (VM) Users:**
   - For best stability inside a VM, pass through a dedicated **PCIe USB controller card** directly (rather than emulated USB device passthrough) and enable **CPU pinning**.
+- ***"Why does one side still sound louder?"***
+  - As of `v1.2.0`, Left and Right hardware output levels are locked 1:1 in the driver. If one side still sounds louder, calibrate your studio monitors using an **SPL meter** and adjust the monitor volume knobs manually — or visit your nearest **ENT specialist** to get your ears checked.
 
 ### Buffer Size Rule of Thumb (Film / TV Audio Post-Production)
 

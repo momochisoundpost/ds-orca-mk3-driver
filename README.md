@@ -69,6 +69,8 @@ Klik kanan **`uninstall.bat`** → **Run as Administrator**. Script akan menutup
   - Di **Ableton Live**, penggunaan CPU yang lebih tinggi saat menjalankan sesi di *buffer size* rendah adalah hal normal pada mode *real-time* ASIO. Naikkan *buffer size* (misalnya ke `256`–`512 samples`) atau aktifkan **Safe Mode** saat proyek mulai padat.
 - **Pengguna Virtual Machine (VM):**
   - Jika menjalankan driver ini di dalam VM, usahakan lakukan **PCIe passthrough** langsung untuk kartu/kontroller USB khusus (bukan USB passthrough emulasi biasa) dan aktifkan fitur **CPU pinning** untuk meminimalkan *stutter* atau *jitter* USB.
+- ***"Kok suaranya masih terasa gede sebelah?"***
+  - Mulai `v1.2.0`, volume output kiri dan kanan sudah dikunci 100% seimbang di driver/hardware. Jika masih terasa gede sebelah, silakan kalibrasi speaker monitor Anda menggunakan **SPL meter** dan atur knob volume secara manual — atau periksa kuping Anda ke **dokter THT terdekat**.
 
 ### Rule of Thumb Buffer Size (Audio Post-Production Film / TV)
 
