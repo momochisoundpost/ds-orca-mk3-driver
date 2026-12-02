@@ -11,8 +11,8 @@ The prompt enforces a **live hardware compatibility gate** before any code is mo
 
 1. **Target USB audio interface physically plugged in** to your Windows PC (do not run this workflow offline without the hardware attached).
 2. **Python 3** available on `PATH` (used by `tools/uac2_probe.py` and `tools/check_win81_imports.py`).
-3. **Local WDK + MSVC toolchain** (`10.0.26100.0` kits + MSVC) configured at `.tools\toolchain`, `..\..\.tools\toolchain`, or `%DSORCA_TOOLCHAIN%` (see `AGENTS.md`).
-4. **Windows Test-Signing** enabled on the test PC or VM (`bcdedit /set testsigning on` + reboot) before running the final human hardware/DAW verification checklist.
+3. **Local WDK + MSVC toolchain** (`10.0.26100.0` kits + `10.0.22621.0` `km\x86` + MSVC) configured at `.tools\toolchain`, `..\..\.tools\toolchain`, or `%DSORCA_TOOLCHAIN%` (see `AGENTS.md`).
+4. **Windows Test-Signing** enabled on the 64-bit test PC or VM (`bcdedit /set testsigning on` + reboot) before running the final human hardware/DAW verification checklist.
 
 ## How to Use
 
@@ -30,7 +30,7 @@ You are porting the `ds-orca-mk3-driver` Windows WDM/WaveRT + ASIO 2.3 + tray co
 ## Mandatory Rules
 
 1. **Read `AGENTS.md` first** and obey every architecture and ABI invariant:
-   - Pure WDM + PortCls WaveRT targeting Windows 8.1 x64 (`NTDDI_WINBLUE`, `/SUBSYSTEM:NATIVE,6.03`) with **zero KMDF (`Wdf*`)** and **no Windows 10+ kernel imports** (`tools/check_win81_imports.py` must pass).
+   - Pure WDM + PortCls WaveRT targeting Windows 7+ x64 & x86 (`NTDDI_WIN7`, `/SUBSYSTEM:NATIVE,6.01`, `POOL_NX_OPTIN=1` with `NonPagedPool`/`ExDefaultMdlProtection`, `BufferOverflowK.lib`) with **zero KMDF (`Wdf*`)**, **no Windows 8+/10+ kernel imports**, and **no `IoIs32bitProcess` on x86** (`tools/check_win81_imports.py` must pass on both x64 and x86 `.sys` and `--usermode` PEs).
    - Pure C11 integer-only `core/` (`/TC /std:c11`, no floating point in kernel, no Windows headers).
    - WOW64-safe kernel/user ABI in `shared/dsorca_ioctl.h` with compile-time `sizeof` assertions (`dsorca_chk_*_size`).
    - Non-exclusive `\ctrl` interface (`GUID_DEVINTERFACE_DSORCA_CONTROL`) vs. exclusive single-DAW `\asio` interface (`GUID_DEVINTERFACE_DSORCA_ASIO`).
@@ -84,10 +84,10 @@ Then follow the matching path below and inspect `docs/recon-<model>.md` before e
 
 - **Build & verify locally first.** Check `docs/recon-<model>.md` against `core/uac2_desc.c` and `driver/topology.cpp` to confirm whether alt settings, `bSubslotSize`/`bBitResolution`, `wMaxPacketSize`, Clock Source IDs, and Feature Unit channel controls (`bmaControls`) match `DSORCA_UAC2_DESC` assumptions.
 - **If contributing upstream back to `ds-orca-mk3-driver`:**
-  - Once built and human-verified on the physical hardware, I can contribute `docs/recon-<model>.md` and the new hardware ID (`USB\VID_<VID>&PID_<PID>&MI_<IF>`) in `pkg/ds_orca_uac2.inf` (`[DsOrca.NTamd64]`) via a GitHub PR or issue on `ds-orca-mk3-driver`.
+  - Once built and human-verified on the physical hardware, I can contribute `docs/recon-<model>.md` and the new hardware ID (`USB\VID_<VID>&PID_<PID>&MI_<IF>`) in `pkg/ds_orca_uac2.inf` (`[DsOrca.NTamd64]` and `[DsOrca.NTx86]`) via a GitHub PR or issue on `ds-orca-mk3-driver`.
 - **If building a standalone driver (must coexist safely with DS-ORCA MK3):**
   Never reuse DS-ORCA MK3's identifiers. Generate fresh UUIDs and rename every collision-prone identifier:
-  1. `shared/dsorca_ioctl.h`: Generate fresh `GUID_DEVINTERFACE_DSORCA_ASIO` and `GUID_DEVINTERFACE_DSORCA_CONTROL` GUIDs, and bump/set `DSORCA_DRIVER_VERSION_PACKED` (update matching GUID assertions in `tests/test_core.c` and the hardcoded version literal in `driver/asio_iface.cpp`).
+  1. `shared/dsorca_ioctl.h`: Generate fresh `GUID_DEVINTERFACE_DSORCA_ASIO` and `GUID_DEVINTERFACE_DSORCA_CONTROL` GUIDs, and bump/set `DSORCA_DRIVER_VERSION_PACKED` (update matching GUID/version assertions in `tests/test_core.c`).
   2. `shared/dsorca_panel_ipc.h`, `panel/ds_orca_panel.cpp`, `panel/volume_endpoint.cpp`, `panel/panel_backend.cpp`, & `panel/panel_ui.cpp`: Rename `DSORCA_PANEL_WND_CLASS`, `DSORCA_PANEL_REG_PATH`, `DSORCA_ASIO_REG_PATH`, `DSORCA_CONFIG_CHANGED_EVENT`, `DSORCA_WM_SHOW_PANEL_MSG`, `kSingleInstanceMutex`, `kExitPanelMsgName`, the `L"DS-ORCA MK3"` endpoint friendly-name match in `panel/volume_endpoint.cpp`, the tray/status strings in `panel/panel_backend.cpp`, and the title/about/version/fallback strings in `panel/panel_ui.cpp`.
   3. `asio/ds_orca_asio.cpp` (plus `asio/control_panel.cpp`, `asio/control_panel.rc`, and `tests/asio_host_test.cpp`): Generate a fresh ASIO COM CLSID (`CLSID_DsOrcaAsio`, `kClsidString`, `kClsidRegKey`, `kInprocRegKey`), and rename `kAsioRegKey`, `kDriverName`, `DllRegisterServer` `L"DS-ORCA MK3"` description strings, and channel label strings in `getChannelInfo`.
   4. `pkg/ds_orca_uac2.inf`, `pkg/install.bat`, `pkg/uninstall.bat`: Update the hardware ID (`USB\VID_<VID>&PID_<PID>&MI_<IF>`), service name (`AddService`), `ServiceBinary`, `CatalogFile`, `[SourceDisksFiles]`, `[Strings]`, `DriverVer`, binary/cert/INF filenames, and panel install/registry/autostart paths (`DS-ORCA MK3`, `HKLM\Software\DS-ORCA-MK3`, and `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` `"DS-ORCA MK3 Control Panel"` autostart value).
@@ -124,11 +124,11 @@ Then follow the matching path below and inspect `docs/recon-<model>.md` before e
 
 ## Phase 3 — Build, Automated Audits & Mandatory Human-in-the-Loop Testing
 
-1. Run the full offline build, test, Win 8.1 PE import audit, and test-signing pipeline:
+1. Run the full offline build, test, Win7 (`6.1`) PE import audit, and dual-signing pipeline:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\build_dist.ps1
    ```
-   Confirm all builds, `test_core64/32.exe`, `asio_host_test64/32.exe --unit`, `wasapi_player64.exe --self-test`, `ds_orca_panel.exe --self-test`, `tools/check_win81_imports.py`, `InfVerif`, `Inf2Cat`, `signtool` verification, and the 9-file `dist\` bundle succeed with zero errors.
+   Confirm all x64 & x86 builds, `test_core64/32.exe`, `asio_host_test64/32.exe --unit`, `wasapi_player64/32.exe --self-test`, `x64`/`Win32` `ds_orca_panel.exe --self-test`, `tools/check_win81_imports.py` (kernel & `--usermode`), `InfVerif`, `Inf2Cat`, offline dual-signing verification, and the 12-file `dist\` bundle succeed with zero errors.
 2. **Stop and hand off to me for mandatory physical hardware & DAW testing.** Do **not** claim the port is verified on live audio from automated unit tests alone. Present this exact test checklist for me to run and report back:
    - [ ] **Enable Test-Signing** on the Windows test machine/VM (`bcdedit /set testsigning on` as Administrator, then reboot).
    - [ ] **Install the driver bundle** by running `install.bat` as Administrator from the generated `dist\` folder.
