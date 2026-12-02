@@ -83,7 +83,7 @@ static void test_ioctl_abi_sizes(void) {
     TEST_ASSERT(offsetof(DSORCA_DEVICE_INFO, serial_number) == 296u);
     TEST_ASSERT(offsetof(DSORCA_DEVICE_INFO, asio_client_name) == 424u);
     TEST_ASSERT(offsetof(DSORCA_ASIO_CLIENT_INFO_REQ, client_name) == 8u);
-    TEST_ASSERT(DSORCA_DRIVER_VERSION_PACKED == 0x00010101u);
+    TEST_ASSERT(DSORCA_DRIVER_VERSION_PACKED == 0x00010102u);
     TEST_ASSERT(sizeof(DSORCA_CTRL_REF_STRING) == sizeof(L"ctrl"));
     TEST_ASSERT(sizeof(DSORCA_CTRL_DEVICE_SUFFIX) == sizeof(L"\\ctrl"));
 

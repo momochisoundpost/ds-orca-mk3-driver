@@ -1398,10 +1398,14 @@ STDMETHODIMP_(NTSTATUS) CDsOrcaWaveRtStream::SetState(
 
         if (!m_IsCapture) {
             dsorca_src_init(&mixer->RenderSrc, m_SampleRate, hwRate);
+            ULONG activeRingDepth = m_DevExt->UsbEngine.ActiveRingDepth;
+            if (activeRingDepth == 0u) {
+                activeRingDepth = DSORCA_URB_RING_NORMAL_DEPTH;
+            }
             mixer->LastObservedPlaybackFrames =
                 InterlockedCompareExchange64(&m_DevExt->UsbEngine.PlaybackFrames, 0, 0);
             slot->PreRollSkipHwFrames = wasAlreadyRunningOnBus
-                ? ((hwRate * DSORCA_URB_RING_DEPTH) / 1000u)
+                ? ((hwRate * activeRingDepth) / 1000u)
                 : 0u;
         } else {
             dsorca_src_init(&mixer->CaptureSrc, hwRate, m_SampleRate);
@@ -1555,7 +1559,10 @@ STDMETHODIMP_(VOID) CDsOrcaWaveRtStream::GetHWLatency(
     if (hwLatency == NULL) {
         return;
     }
-    hwLatency->FifoSize = ((m_SampleRate * DSORCA_URB_RING_DEPTH) / 1000u) * m_BlockAlign;
+    ULONG ringDepth = (InterlockedCompareExchange(&m_DevExt->UsbEngine.SafeModeEnabled, 0, 0) != 0)
+        ? DSORCA_URB_RING_MAX_DEPTH
+        : DSORCA_URB_RING_NORMAL_DEPTH;
+    hwLatency->FifoSize = ((m_SampleRate * ringDepth) / 1000u) * m_BlockAlign;
     hwLatency->ChipsetDelay = 0u;
     hwLatency->CodecDelay = 0u;
 }

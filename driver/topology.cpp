@@ -341,21 +341,11 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
     KeReleaseSpinLock(&mixer->Lock, oldIrql);
 
     if (PropertyRequest->Verb & KSPROPERTY_TYPE_BASICSUPPORT) {
-        typedef struct _DSORCA_VOL_BASICSUPPORT_MONO {
+        typedef struct _DSORCA_VOL_BASICSUPPORT {
             KSPROPERTY_DESCRIPTION   Desc;
             KSPROPERTY_MEMBERSHEADER Header;
             KSPROPERTY_STEPPING_LONG Step;
-        } DSORCA_VOL_BASICSUPPORT_MONO;
-
-        typedef struct _DSORCA_VOL_BASICSUPPORT_STEREO {
-            KSPROPERTY_DESCRIPTION   Desc;
-            KSPROPERTY_MEMBERSHEADER Header;
-            KSPROPERTY_STEPPING_LONG Step[2];
-        } DSORCA_VOL_BASICSUPPORT_STEREO;
-
-        ULONG fullSize = isCapture
-            ? (ULONG)sizeof(DSORCA_VOL_BASICSUPPORT_MONO)
-            : (ULONG)sizeof(DSORCA_VOL_BASICSUPPORT_STEREO);
+        } DSORCA_VOL_BASICSUPPORT;
 
         if (PropertyRequest->ValueSize == sizeof(ULONG)) {
             status = DsOrcaValidateValueBuffer(PropertyRequest, sizeof(ULONG));
@@ -374,7 +364,7 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
             }
             RtlZeroMemory(desc, sizeof(*desc));
             desc->AccessFlags = KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT;
-            desc->DescriptionSize = fullSize;
+            desc->DescriptionSize = sizeof(DSORCA_VOL_BASICSUPPORT);
             desc->PropTypeSet.Set = KSPROPTYPESETID_General;
             desc->PropTypeSet.Id = VT_I4;
             desc->MembersListCount = 1u;
@@ -382,13 +372,13 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
             return STATUS_SUCCESS;
         }
 
-        status = DsOrcaValidateValueBuffer(PropertyRequest, fullSize);
+        status = DsOrcaValidateValueBuffer(PropertyRequest, sizeof(DSORCA_VOL_BASICSUPPORT));
         if (!NT_SUCCESS(status)) {
             return status;
         }
 
-        if (isCapture) {
-            DSORCA_VOL_BASICSUPPORT_MONO* bs = (DSORCA_VOL_BASICSUPPORT_MONO*)PropertyRequest->Value;
+        {
+            DSORCA_VOL_BASICSUPPORT* bs = (DSORCA_VOL_BASICSUPPORT*)PropertyRequest->Value;
             RtlZeroMemory(bs, sizeof(*bs));
             bs->Desc.AccessFlags = KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT;
             bs->Desc.DescriptionSize = sizeof(*bs);
@@ -405,27 +395,6 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
             bs->Step.Bounds.SignedMinimum = minKs;
             bs->Step.Bounds.SignedMaximum = maxKs;
             PropertyRequest->ValueSize = sizeof(*bs);
-        } else {
-            DSORCA_VOL_BASICSUPPORT_STEREO* bs = (DSORCA_VOL_BASICSUPPORT_STEREO*)PropertyRequest->Value;
-            RtlZeroMemory(bs, sizeof(*bs));
-            bs->Desc.AccessFlags = KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT;
-            bs->Desc.DescriptionSize = sizeof(*bs);
-            bs->Desc.PropTypeSet.Set = KSPROPTYPESETID_General;
-            bs->Desc.PropTypeSet.Id = VT_I4;
-            bs->Desc.MembersListCount = 1u;
-
-            bs->Header.MembersFlags = KSPROPERTY_MEMBER_STEPPEDRANGES;
-            bs->Header.MembersSize = sizeof(KSPROPERTY_STEPPING_LONG);
-            bs->Header.MembersCount = 2u;
-            bs->Header.Flags = KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL;
-
-            bs->Step[0].SteppingDelta = (ULONG)stepKs;
-            bs->Step[0].Bounds.SignedMinimum = minKs;
-            bs->Step[0].Bounds.SignedMaximum = maxKs;
-            bs->Step[1].SteppingDelta = (ULONG)stepKs;
-            bs->Step[1].Bounds.SignedMinimum = minKs;
-            bs->Step[1].Bounds.SignedMaximum = maxKs;
-            PropertyRequest->ValueSize = sizeof(*bs);
         }
         return STATUS_SUCCESS;
     }
@@ -440,16 +409,10 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
     }
 
     if (PropertyRequest->Verb & KSPROPERTY_TYPE_GET) {
-        if (isCapture) {
-            if (channel != 0) {
-                return STATUS_INVALID_PARAMETER;
-            }
-        } else {
-            if (channel < 0 || channel >= 2) {
-                return STATUS_INVALID_PARAMETER;
-            }
+        if (channel != 0) {
+            return STATUS_INVALID_PARAMETER;
         }
-        ULONG chIdx = (channel == 1) ? 1u : 0u;
+        ULONG chIdx = 0u;
         BOOLEAN useSoft;
         LONG cachedKs;
 
@@ -500,14 +463,8 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
     }
 
     if (PropertyRequest->Verb & KSPROPERTY_TYPE_SET) {
-        if (isCapture) {
-            if (channel != 0 && channel != -1) {
-                return STATUS_INVALID_PARAMETER;
-            }
-        } else {
-            if (channel < -1 || channel >= 2) {
-                return STATUS_INVALID_PARAMETER;
-            }
+        if (channel != 0 && channel != -1) {
+            return STATUS_INVALID_PARAMETER;
         }
         LONG reqKs = DsOrcaClampLong(*(PLONG)PropertyRequest->Value, minKs, maxKs);
         INT16 vol16 = (INT16)(reqKs / 256L);
@@ -518,19 +475,23 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
             if (isCapture) {
                 hwStatus = DsOrcaUsbSetFeatureControl(
                     engine, fuId, DSORCA_UAC2_FU_VOLUME_CONTROL, 0u, &vol16, sizeof(vol16), TRUE);
-            } else if (channel == -1) {
+            } else {
+                /* Always write both Left (ch 1) and Right (ch 2) on FU 0x09 together so L/R stay locked in balance */
                 INT16 vL = vol16;
                 INT16 vR = vol16;
-                hwStatus = DsOrcaUsbSetFeatureControl(
+                NTSTATUS stL = DsOrcaUsbSetFeatureControl(
                     engine, fuId, DSORCA_UAC2_FU_VOLUME_CONTROL, 1u, &vL, sizeof(vL), TRUE);
-                if (NT_SUCCESS(hwStatus)) {
-                    hwStatus = DsOrcaUsbSetFeatureControl(
-                        engine, fuId, DSORCA_UAC2_FU_VOLUME_CONTROL, 2u, &vR, sizeof(vR), TRUE);
+                NTSTATUS stR = DsOrcaUsbSetFeatureControl(
+                    engine, fuId, DSORCA_UAC2_FU_VOLUME_CONTROL, 2u, &vR, sizeof(vR), TRUE);
+                if (DsOrcaIsDeviceDisconnectStatus(stL)) {
+                    hwStatus = stL;
+                } else if (DsOrcaIsDeviceDisconnectStatus(stR)) {
+                    hwStatus = stR;
+                } else if (NT_SUCCESS(stL) && NT_SUCCESS(stR)) {
+                    hwStatus = STATUS_SUCCESS;
+                } else {
+                    hwStatus = !NT_SUCCESS(stL) ? stL : stR;
                 }
-            } else {
-                UCHAR uacCh = (channel == 1) ? 2u : 1u;
-                hwStatus = DsOrcaUsbSetFeatureControl(
-                    engine, fuId, DSORCA_UAC2_FU_VOLUME_CONTROL, uacCh, &vol16, sizeof(vol16), TRUE);
             }
 
             if (DsOrcaIsDeviceDisconnectStatus(hwStatus)) {
@@ -549,19 +510,10 @@ NTSTATUS CDsOrcaTopologyMiniport::PropertyHandler_Volume(
                 mixer->Topology.CaptureSoftGainQ15[1] = effectiveQ15;
                 mixer->Topology.UseSoftCaptureVol = useSoftVol;
             } else {
-                if (channel == -1) {
-                    mixer->Topology.PlaybackVolKs[0] = reqKs;
-                    mixer->Topology.PlaybackVolKs[1] = reqKs;
-                    mixer->Topology.PlaybackSoftGainQ15[0] = effectiveQ15;
-                    mixer->Topology.PlaybackSoftGainQ15[1] = effectiveQ15;
-                } else {
-                    ULONG chIdx = (channel == 1) ? 1u : 0u;
-                    mixer->Topology.PlaybackVolKs[chIdx] = reqKs;
-                    mixer->Topology.PlaybackSoftGainQ15[chIdx] = effectiveQ15;
-                    if (!useSoftVol) {
-                        mixer->Topology.PlaybackSoftGainQ15[chIdx ^ 1u] = 32768u;
-                    }
-                }
+                mixer->Topology.PlaybackVolKs[0] = reqKs;
+                mixer->Topology.PlaybackVolKs[1] = reqKs;
+                mixer->Topology.PlaybackSoftGainQ15[0] = effectiveQ15;
+                mixer->Topology.PlaybackSoftGainQ15[1] = effectiveQ15;
                 mixer->Topology.UseSoftPlaybackVol = useSoftVol;
             }
         }

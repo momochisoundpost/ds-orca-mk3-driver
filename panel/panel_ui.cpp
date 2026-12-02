@@ -313,35 +313,25 @@ void DsOrcaPanelUi::CreateTabPageControls(HWND parent, HINSTANCE hInst)
     m_bufValDaw = CreateLabel(parent, hInst, m_font, L"None", S(200, dpi), S(266, dpi), S(250, dpi), S(20, dpi), IDC_BUF_VAL_DAW);
 
     // --- Tab 2: Volume ---
-    m_volGroupOut = CreateGroup(parent, hInst, m_boldFont, L"Output: Speakers (USB Playback)", S(24, dpi), S(46, dpi), S(444, dpi), S(146, dpi), IDC_VOL_GROUP_OUT);
-    m_volLblOutMaster = CreateLabel(parent, hInst, m_font, L"Master:", S(40, dpi), S(74, dpi), S(70, dpi), S(20, dpi));
+    m_volGroupOut = CreateGroup(parent, hInst, m_boldFont, L"Output: Speakers (Stereo Locked L+R)", S(24, dpi), S(46, dpi), S(444, dpi), S(96, dpi), IDC_VOL_GROUP_OUT);
+    m_volLblOutMaster = CreateLabel(parent, hInst, m_font, L"Master:", S(40, dpi), S(82, dpi), S(70, dpi), S(20, dpi));
     m_volSldOutMaster = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_AUTOTICKS,
-                                        S(115, dpi), S(70, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_MASTER)), hInst, nullptr);
-    m_volValOutMaster = CreateLabel(parent, hInst, m_font, L"100% (0.0 dB)", S(296, dpi), S(74, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_OUT_MASTER);
+                                        S(115, dpi), S(78, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_MASTER)), hInst, nullptr);
+    m_volValOutMaster = CreateLabel(parent, hInst, m_font, L"100% (0.0 dB)", S(296, dpi), S(82, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_OUT_MASTER);
     m_volChkOutMute = CreateWindowExW(0, L"BUTTON", L"Mute", WS_CHILD | BS_AUTOCHECKBOX,
-                                      S(394, dpi), S(72, dpi), S(62, dpi), S(22, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_CHK_OUT_MUTE)), hInst, nullptr);
+                                      S(394, dpi), S(80, dpi), S(62, dpi), S(22, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_CHK_OUT_MUTE)), hInst, nullptr);
     SendMessageW(m_volChkOutMute, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
 
-    m_volLblOutLeft = CreateLabel(parent, hInst, m_font, L"Left:", S(40, dpi), S(108, dpi), S(70, dpi), S(20, dpi));
-    m_volSldOutLeft = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_AUTOTICKS,
-                                      S(115, dpi), S(104, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_LEFT)), hInst, nullptr);
-    m_volValOutLeft = CreateLabel(parent, hInst, m_font, L"100%", S(296, dpi), S(108, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_OUT_LEFT);
-
-    m_volLblOutRight = CreateLabel(parent, hInst, m_font, L"Right:", S(40, dpi), S(142, dpi), S(70, dpi), S(20, dpi));
-    m_volSldOutRight = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_AUTOTICKS,
-                                       S(115, dpi), S(138, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_OUT_RIGHT)), hInst, nullptr);
-    m_volValOutRight = CreateLabel(parent, hInst, m_font, L"100%", S(296, dpi), S(142, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_OUT_RIGHT);
-
-    m_volGroupIn = CreateGroup(parent, hInst, m_boldFont, L"Input: Line (USB Capture)", S(24, dpi), S(202, dpi), S(444, dpi), S(88, dpi), IDC_VOL_GROUP_IN);
-    m_volLblInMaster = CreateLabel(parent, hInst, m_font, L"Master:", S(40, dpi), S(234, dpi), S(70, dpi), S(20, dpi));
+    m_volGroupIn = CreateGroup(parent, hInst, m_boldFont, L"Input: Line (USB Capture)", S(24, dpi), S(156, dpi), S(444, dpi), S(96, dpi), IDC_VOL_GROUP_IN);
+    m_volLblInMaster = CreateLabel(parent, hInst, m_font, L"Master:", S(40, dpi), S(192, dpi), S(70, dpi), S(20, dpi));
     m_volSldInMaster = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_AUTOTICKS,
-                                       S(115, dpi), S(230, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_IN_MASTER)), hInst, nullptr);
-    m_volValInMaster = CreateLabel(parent, hInst, m_font, L"100% (0.0 dB)", S(296, dpi), S(234, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_IN_MASTER);
+                                       S(115, dpi), S(188, dpi), S(175, dpi), S(26, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_SLD_IN_MASTER)), hInst, nullptr);
+    m_volValInMaster = CreateLabel(parent, hInst, m_font, L"100% (0.0 dB)", S(296, dpi), S(192, dpi), S(92, dpi), S(20, dpi), IDC_VOL_VAL_IN_MASTER);
     m_volChkInMute = CreateWindowExW(0, L"BUTTON", L"Mute", WS_CHILD | BS_AUTOCHECKBOX,
-                                     S(394, dpi), S(232, dpi), S(62, dpi), S(22, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_CHK_IN_MUTE)), hInst, nullptr);
+                                     S(394, dpi), S(190, dpi), S(62, dpi), S(22, dpi), parent, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_VOL_CHK_IN_MUTE)), hInst, nullptr);
     SendMessageW(m_volChkInMute, WM_SETFONT, reinterpret_cast<WPARAM>(m_font), FALSE);
 
-    HWND sliders[] = { m_volSldOutMaster, m_volSldOutLeft, m_volSldOutRight, m_volSldInMaster };
+    HWND sliders[] = { m_volSldOutMaster, m_volSldInMaster };
     for (HWND s : sliders) {
         SendMessageW(s, TBM_SETRANGE, TRUE, MAKELPARAM(0, 100));
         SendMessageW(s, TBM_SETTICFREQ, 10, 0);
@@ -359,7 +349,7 @@ void DsOrcaPanelUi::CreateTabPageControls(HWND parent, HINSTANCE hInst)
 
     // --- Tab 4: About ---
     m_abtGroup = CreateGroup(parent, hInst, m_boldFont, L"Driver Info", S(24, dpi), S(46, dpi), S(444, dpi), S(246, dpi), IDC_ABT_GROUP_DRIVER);
-    m_abtValVer = CreateLabel(parent, hInst, m_boldFont, L"DS-ORCA MK3 USB Audio Driver \x2014 Version 1.1.1", S(40, dpi), S(74, dpi), S(410, dpi), S(22, dpi), IDC_ABT_VAL_VERSION);
+    m_abtValVer = CreateLabel(parent, hInst, m_boldFont, L"DS-ORCA MK3 USB Audio Driver \x2014 Version 1.1.2", S(40, dpi), S(74, dpi), S(410, dpi), S(22, dpi), IDC_ABT_VAL_VERSION);
     m_abtValBuild = CreateLabel(parent, hInst, m_font, L"Release Build \x2014 Windows 8.1 / 10 / 11 (x64)", S(40, dpi), S(98, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_BUILD);
     m_abtValLicense = CreateLabel(parent, hInst, m_font, L"Open Source Software \x2014 Licensed under the MIT License.", S(40, dpi), S(124, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_LICENSE);
     m_abtLinkGithub = CreateWindowExW(
@@ -446,9 +436,7 @@ void DsOrcaPanelUi::ShowTabControls(int tabIndex)
         m_bufLblDaw, m_bufValDaw
     };
     const HWND vol[] = {
-        m_volGroupOut, m_volLblOutMaster, m_volSldOutMaster, m_volValOutMaster,
-        m_volLblOutLeft, m_volSldOutLeft, m_volValOutLeft,
-        m_volLblOutRight, m_volSldOutRight, m_volValOutRight, m_volChkOutMute,
+        m_volGroupOut, m_volLblOutMaster, m_volSldOutMaster, m_volValOutMaster, m_volChkOutMute,
         m_volGroupIn, m_volLblInMaster, m_volSldInMaster, m_volValInMaster, m_volChkInMute
     };
     const HWND info[] = { m_infoGroup, m_infoList };
@@ -558,22 +546,12 @@ void DsOrcaPanelUi::UpdateVolume(const DsOrcaVolumeState& vol)
     wchar_t pct[32] = {};
 
     EnableWindow(m_volSldOutMaster, vol.renderAvailable ? TRUE : FALSE);
-    EnableWindow(m_volSldOutLeft, vol.renderAvailable ? TRUE : FALSE);
-    EnableWindow(m_volSldOutRight, vol.renderAvailable ? TRUE : FALSE);
     EnableWindow(m_volChkOutMute, vol.renderAvailable ? TRUE : FALSE);
 
     int mOut = static_cast<int>(vol.renderMaster * 100.0f + 0.5f);
-    int lOut = static_cast<int>(vol.renderLeft * 100.0f + 0.5f);
-    int rOut = static_cast<int>(vol.renderRight * 100.0f + 0.5f);
     SendMessageW(m_volSldOutMaster, TBM_SETPOS, TRUE, mOut);
-    SendMessageW(m_volSldOutLeft, TBM_SETPOS, TRUE, lOut);
-    SendMessageW(m_volSldOutRight, TBM_SETPOS, TRUE, rOut);
     swprintf_s(pct, L"%d%% (%.1f dB)", mOut, static_cast<double>(vol.renderMasterDb));
     SetTextIfChanged(m_volValOutMaster, pct);
-    swprintf_s(pct, L"%d%%", lOut);
-    SetTextIfChanged(m_volValOutLeft, pct);
-    swprintf_s(pct, L"%d%%", rOut);
-    SetTextIfChanged(m_volValOutRight, pct);
     SendMessageW(m_volChkOutMute, BM_SETCHECK, vol.renderMute ? BST_CHECKED : BST_UNCHECKED, 0);
 
     EnableWindow(m_volSldInMaster, vol.captureAvailable ? TRUE : FALSE);
