@@ -3,7 +3,7 @@
 **Date:** 2026-12-02  
 **Branch:** `win7-support`  
 **Size:** Project  
-**Status:** Draft (pending builder check & approval)
+**Status:** Approved
 
 ---
 
