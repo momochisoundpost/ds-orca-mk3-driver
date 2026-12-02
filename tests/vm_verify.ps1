@@ -46,7 +46,7 @@ if ([string]::IsNullOrEmpty($SourceRoot)) {
     $SourceRoot = Split-Path -Parent $scriptDir
 }
 
-$script:IsX64 = ([IntPtr]::Size -eq 8)
+$script:IsX64 = ($env:PROCESSOR_ARCHITECTURE -ieq 'AMD64') -or (-not [string]::IsNullOrEmpty($env:PROCESSOR_ARCHITEW6432))
 $script:LogFiles = @()
 
 function Initialize-Logging {
@@ -661,6 +661,9 @@ $runStartTime = Get-Date
 
 try {
     Assert-Administrator
+    if ($script:IsX64 -and ([IntPtr]::Size -ne 8)) {
+        throw "32-bit WOW64 PowerShell detected on a 64-bit OS. Re-run using native 64-bit PowerShell: %SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    }
     Initialize-Logging -PrimaryStageDir $StageDir -ExtraLogPath $LogPath
 
     $archLabel = if ($script:IsX64) { 'x64' } else { 'x86' }
@@ -690,7 +693,7 @@ try {
     Invoke-NativeLogged -FilePath $staged.PanelExe -Arguments @('--self-test') -Description 'Run ds_orca_panel.exe --self-test' | Out-Null
     Write-Log -Message "[PASS] ds_orca_panel.exe --self-test passed" -Level 'PASS' -Color Green
 
-    # 0. Pre-uninstall any previously published DS-ORCA / Dolphin Sound OEM package so fresh DriverVer 1.0.0.0 .sys is always installed
+    # 0. Pre-uninstall any previously published DS-ORCA / Dolphin Sound OEM package so fresh DriverVer 1.2.5.0 .sys is always installed
     Clear-PreExistingDriverPackages
 
     # 1. Offline Install & PnP Check

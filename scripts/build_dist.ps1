@@ -201,18 +201,17 @@ function Verify-OfflineDualSignature {
         throw "Signed artifact missing: $FilePath"
     }
 
+    $isCatalogFile = ([System.IO.Path]::GetExtension($FilePath) -ieq '.cat')
     $verifyArgs = if ($CatalogPath) {
         @('verify', '/pa', '/all', '/v', '/c', $CatalogPath, $FilePath)
+    } elseif ($isCatalogFile) {
+        @('verify', '/pa', '/v', '/ds', '0', $FilePath)
     } else {
         @('verify', '/pa', '/all', '/v', $FilePath)
     }
 
     $res = Invoke-SignToolVerifyRaw -SignToolPath $SignToolPath -Arguments $verifyArgs
-    $isCatalogFile = ([System.IO.Path]::GetExtension($FilePath) -ieq '.cat')
-    $hasHashError = ($res.Text -match 'did not verify' -or $res.Text -match 'corrupt')
-    if (-not $isCatalogFile -and $res.Text -match 'No signature found') {
-        $hasHashError = $true
-    }
+    $hasHashError = ($res.Text -match 'did not verify' -or $res.Text -match 'corrupt' -or $res.Text -match 'No signature found')
     if ($hasHashError) {
         throw "signtool verify reported signature/hash error for $FilePath (exit=$($res.ExitCode)):`n$($res.Text)"
     }
@@ -231,6 +230,58 @@ function Verify-OfflineDualSignature {
             throw "Catalog verification output for $FilePath did not reference expected root thumbprints:`n$($res.Text)"
         }
         Write-Host "    [PASS] $FilePath : catalog-verified ($((Split-Path -Leaf $CatalogPath)))" -ForegroundColor Green
+        return
+    }
+
+    if ($isCatalogFile) {
+        # Verify Primary Signature Index 0 (SHA-1) from signtool /ds 0 output
+        if ($res.Text -notmatch 'Hash of file \(sha1\)' -or $res.Text -notmatch $Sha1Root.Thumbprint) {
+            throw "Catalog Primary Signature Index 0 on $FilePath is not valid SHA-1 chaining to $($Sha1Root.Thumbprint):`n$($res.Text)"
+        }
+
+        # Cryptographically verify nested SHA-256 signature (szOID_NESTED_SIGNATURE 1.3.6.1.4.1.311.2.4.1) via SignedCms
+        Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
+        $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms
+        $cms.Decode([System.IO.File]::ReadAllBytes($FilePath))
+        $cms.CheckSignature($true)
+        if ($cms.SignerInfos.Count -lt 1) {
+            throw "Outer SignedCms in $FilePath has no SignerInfos."
+        }
+        $outerSigner = $cms.SignerInfos[0]
+        if ($outerSigner.Certificate.Thumbprint -ne $Sha1Root.Thumbprint) {
+            throw "Outer catalog signature thumbprint $($outerSigner.Certificate.Thumbprint) does not match expected SHA-1 root $($Sha1Root.Thumbprint)."
+        }
+        if ($outerSigner.DigestAlgorithm.FriendlyName -notmatch 'sha1') {
+            throw "Outer catalog signature digest algorithm '$($outerSigner.DigestAlgorithm.FriendlyName)' is not SHA-1."
+        }
+
+        $nestedAttr = $null
+        foreach ($attr in $outerSigner.UnsignedAttributes) {
+            if ($attr.Oid.Value -eq '1.3.6.1.4.1.311.2.4.1') {
+                $nestedAttr = $attr
+                break
+            }
+        }
+        if (-not $nestedAttr -or $nestedAttr.Values.Count -lt 1) {
+            throw "Missing nested SHA-256 signature attribute (1.3.6.1.4.1.311.2.4.1) in catalog $FilePath."
+        }
+
+        $nestedCms = New-Object System.Security.Cryptography.Pkcs.SignedCms($cms.ContentInfo, $true)
+        $nestedCms.Decode($nestedAttr.Values[0].RawData)
+        $nestedCms.CheckSignature($true)
+        if ($nestedCms.SignerInfos.Count -lt 1) {
+            throw "Nested SignedCms in $FilePath has no SignerInfos."
+        }
+        $nestedSigner = $nestedCms.SignerInfos[0]
+        if ($nestedSigner.Certificate.Thumbprint -ne $Sha256Root.Thumbprint) {
+            throw "Nested catalog signature thumbprint $($nestedSigner.Certificate.Thumbprint) does not match expected SHA-256 root $($Sha256Root.Thumbprint)."
+        }
+        if ($nestedSigner.DigestAlgorithm.FriendlyName -notmatch 'sha256') {
+            throw "Nested catalog signature digest algorithm '$($nestedSigner.DigestAlgorithm.FriendlyName)' is not SHA-256."
+        }
+
+        $statusNote = if ($res.ExitCode -eq 0) { 'trusted' } else { 'roots not installed on clean host' }
+        Write-Host "    [PASS] $FilePath : dual-signed SHA-1 ($($Sha1Root.Thumbprint)) + nested SHA-256 ($($Sha256Root.Thumbprint)) [$statusNote]" -ForegroundColor Green
         return
     }
 
@@ -312,6 +363,10 @@ try {
     Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $asioDll32) -Description 'Static Win7+ usermode PE audit (ds_orca_asio32.dll)'
     Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $panelExe64) -Description 'Static Win7+ usermode PE audit (x64 ds_orca_panel.exe)'
     Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $panelExe32) -Description 'Static Win7+ usermode PE audit (x86 ds_orca_panel.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\wasapi_player64.exe')) -Description 'Static Win7+ usermode PE audit (wasapi_player64.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\wasapi_player32.exe')) -Description 'Static Win7+ usermode PE audit (wasapi_player32.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\asio_host_test64.exe')) -Description 'Static Win7+ usermode PE audit (asio_host_test64.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\asio_host_test32.exe')) -Description 'Static Win7+ usermode PE audit (asio_host_test32.exe)'
 
     # 5. Ensure dual project test signing certificates in build\cert (clean host stores untouched)
     $certFiles = Ensure-TestCertificates -CertDir (Join-Path $RepoRoot 'build\cert')
