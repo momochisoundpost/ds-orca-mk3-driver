@@ -349,8 +349,12 @@ void DsOrcaPanelUi::CreateTabPageControls(HWND parent, HINSTANCE hInst)
 
     // --- Tab 4: About ---
     m_abtGroup = CreateGroup(parent, hInst, m_boldFont, L"Driver Info", S(24, dpi), S(46, dpi), S(444, dpi), S(246, dpi), IDC_ABT_GROUP_DRIVER);
-    m_abtValVer = CreateLabel(parent, hInst, m_boldFont, L"DS-ORCA MK3 USB Audio Driver \x2014 Version 1.2.0", S(40, dpi), S(74, dpi), S(410, dpi), S(22, dpi), IDC_ABT_VAL_VERSION);
-    m_abtValBuild = CreateLabel(parent, hInst, m_font, L"Release Build \x2014 Windows 8.1 / 10 / 11 (x64)", S(40, dpi), S(98, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_BUILD);
+    m_abtValVer = CreateLabel(parent, hInst, m_boldFont, L"DS-ORCA MK3 USB Audio Driver \x2014 Version 1.2.5.0 (Beta)", S(40, dpi), S(74, dpi), S(410, dpi), S(22, dpi), IDC_ABT_VAL_VERSION);
+#ifdef _WIN64
+    m_abtValBuild = CreateLabel(parent, hInst, m_font, L"Release Build \x2014 Windows 7 / 8.1 / 10 / 11 (x64)", S(40, dpi), S(98, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_BUILD);
+#else
+    m_abtValBuild = CreateLabel(parent, hInst, m_font, L"Release Build \x2014 Windows 7 / 8.1 / 10 / 11 (x86)", S(40, dpi), S(98, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_BUILD);
+#endif
     m_abtValLicense = CreateLabel(parent, hInst, m_font, L"Open Source Software \x2014 Licensed under the MIT License.", S(40, dpi), S(124, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_LICENSE);
     m_abtLinkGithub = CreateWindowExW(
         0, WC_LINK,
