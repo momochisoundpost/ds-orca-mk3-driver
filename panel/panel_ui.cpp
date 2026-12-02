@@ -349,7 +349,7 @@ void DsOrcaPanelUi::CreateTabPageControls(HWND parent, HINSTANCE hInst)
 
     // --- Tab 4: About ---
     m_abtGroup = CreateGroup(parent, hInst, m_boldFont, L"Driver Info", S(24, dpi), S(46, dpi), S(444, dpi), S(246, dpi), IDC_ABT_GROUP_DRIVER);
-    m_abtValVer = CreateLabel(parent, hInst, m_boldFont, L"DS-ORCA MK3 USB Audio Driver \x2014 Version 1.1.3", S(40, dpi), S(74, dpi), S(410, dpi), S(22, dpi), IDC_ABT_VAL_VERSION);
+    m_abtValVer = CreateLabel(parent, hInst, m_boldFont, L"DS-ORCA MK3 USB Audio Driver \x2014 Version 1.2.0", S(40, dpi), S(74, dpi), S(410, dpi), S(22, dpi), IDC_ABT_VAL_VERSION);
     m_abtValBuild = CreateLabel(parent, hInst, m_font, L"Release Build \x2014 Windows 8.1 / 10 / 11 (x64)", S(40, dpi), S(98, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_BUILD);
     m_abtValLicense = CreateLabel(parent, hInst, m_font, L"Open Source Software \x2014 Licensed under the MIT License.", S(40, dpi), S(124, dpi), S(410, dpi), S(20, dpi), IDC_ABT_VAL_LICENSE);
     m_abtLinkGithub = CreateWindowExW(
@@ -471,9 +471,9 @@ void DsOrcaPanelUi::UpdateSnapshot(const DsOrcaPanelSnapshot& snap)
     } else if (snap.asioClientOpen) {
         const wchar_t* name = snap.asioClientName[0] ? snap.asioClientName : L"Unknown Client";
         if (snap.asioClientBits > 0) {
-            swprintf_s(buf, L"Active — %s (%u-bit, PID %u)", name, snap.asioClientBits, snap.asioClientPid);
+            swprintf_s(buf, L"Active \x2014 %s (%u-bit, PID %u)", name, snap.asioClientBits, snap.asioClientPid);
         } else {
-            swprintf_s(buf, L"Active — %s (PID %u)", name, snap.asioClientPid);
+            swprintf_s(buf, L"Active \x2014 %s (PID %u)", name, snap.asioClientPid);
         }
         SetTextIfChanged(m_stValAsio, buf);
     } else {

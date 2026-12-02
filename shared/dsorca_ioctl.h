@@ -46,7 +46,7 @@ extern "C" {
 #define DSORCA_CTRL_REF_STRING        L"ctrl"
 #define DSORCA_CTRL_DEVICE_SUFFIX     L"\\ctrl"
 
-#define DSORCA_DRIVER_VERSION_PACKED  0x00010103u /* 1.1.3 */
+#define DSORCA_DRIVER_VERSION_PACKED  0x00010200u /* 1.2.0 */
 
 #define DSORCA_MAX_SAMPLE_RATES       8u
 #define DSORCA_NUM_IN_CHANNELS        2u
