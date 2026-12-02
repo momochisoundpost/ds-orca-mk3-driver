@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static PE import table and subsystem validator for Windows 8.1 x64 WDM drivers."""
+"""Static PE import table and subsystem validator for Windows 7+ (x64/x86) WDM drivers and user-mode PEs."""
 
 from __future__ import annotations
 
@@ -10,12 +10,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+IMAGE_FILE_MACHINE_I386 = 0x014C
 IMAGE_FILE_MACHINE_AMD64 = 0x8664
+IMAGE_NT_OPTIONAL_HDR32_MAGIC = 0x010B
 IMAGE_NT_OPTIONAL_HDR64_MAGIC = 0x020B
 IMAGE_SUBSYSTEM_NATIVE = 1
+IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
+IMAGE_SUBSYSTEM_WINDOWS_CUI = 3
 
-MAX_WIN81_MAJOR = 6
-MAX_WIN81_MINOR = 3
+MAX_WIN7_MAJOR = 6
+MAX_WIN7_MINOR = 1
 
 ALLOWED_KERNEL_DLLS = frozenset({
     "ntoskrnl.exe",
@@ -30,7 +34,16 @@ FORBIDDEN_SYMBOLS = frozenset({
     "WdfVersionUnbind",
     "WdfVersionBindClass",
     "WdfVersionUnbindClass",
-    # Windows 10+ pool APIs (absent from Windows 8.1 x64 ntoskrnl.exe)
+    # Windows 8+ APIs (absent from Windows 7 RTM/SP1)
+    "ExAllocatePoolWithTagPriority",
+    "MmAllocateContiguousNodeMemory",
+    "PoFxRegisterDevice",
+    "PoFxUnregisterDevice",
+    "PoFxActivateComponent",
+    "PoFxIdleComponent",
+    "PoFxCompleteIdleState",
+    "IoIsInitiator32bitProcess",
+    # Windows 10+ pool APIs (absent from Windows 7/8.1 ntoskrnl.exe)
     "ExAllocatePool2",
     "ExAllocatePool3",
     "ExAllocatePoolZero",
@@ -80,6 +93,10 @@ FORBIDDEN_SYMBOLS = frozenset({
     "USBD_CloseHandle",
     "USBD_UrbAllocate",
     "USBD_IsochUrbAllocate",
+})
+
+FORBIDDEN_X86_SYMBOLS = frozenset({
+    "IoIs32bitProcess",
 })
 
 FORBIDDEN_PREFIXES = ("Wdf",)
@@ -168,11 +185,11 @@ def _parse_import_thunks(
     return names
 
 
-def _version_le_win81(ver: tuple[int, int]) -> bool:
-    return ver[0] < MAX_WIN81_MAJOR or (ver[0] == MAX_WIN81_MAJOR and ver[1] <= MAX_WIN81_MINOR)
+def _version_le_win7(ver: tuple[int, int]) -> bool:
+    return ver[0] < MAX_WIN7_MAJOR or (ver[0] == MAX_WIN7_MAJOR and ver[1] <= MAX_WIN7_MINOR)
 
 
-def audit_pe_bytes(data: bytes) -> PeAuditResult:
+def audit_pe_bytes(data: bytes, usermode: bool = False) -> PeAuditResult:
     res = PeAuditResult()
     if len(data) < 0x40 or data[:2] != b"MZ":
         res.errors.append("Invalid DOS header (missing MZ signature)")
@@ -186,39 +203,54 @@ def audit_pe_bytes(data: bytes) -> PeAuditResult:
     coff_off = e_lfanew + 4
     machine, num_sections, _, _, _, opt_size, _ = struct.unpack_from("<HHIIIHH", data, coff_off)
     res.machine = machine
-    if machine != IMAGE_FILE_MACHINE_AMD64:
-        res.errors.append(f"Unsupported PE machine 0x{machine:04X} (expected AMD64 0x8664)")
+    if machine not in (IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386):
+        res.errors.append(
+            f"Unsupported PE machine 0x{machine:04X} (expected AMD64 0x8664 or I386 0x014C)"
+        )
         return res
 
+    is_pe32_plus = machine == IMAGE_FILE_MACHINE_AMD64
+    min_opt_size = 112 if is_pe32_plus else 96
+    expected_magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC if is_pe32_plus else IMAGE_NT_OPTIONAL_HDR32_MAGIC
+    opt_label = "PE32+" if is_pe32_plus else "PE32"
+
     opt_off = coff_off + 20
-    if opt_off + opt_size > len(data) or opt_size < 112:
-        res.errors.append("Truncated PE32+ optional header")
+    if opt_off + opt_size > len(data) or opt_size < min_opt_size:
+        res.errors.append(f"Truncated {opt_label} optional header")
         return res
 
     magic = struct.unpack_from("<H", data, opt_off)[0]
-    if magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC:
-        res.errors.append(f"Expected PE32+ optional header (0x020B), got 0x{magic:04X}")
+    if magic != expected_magic:
+        res.errors.append(
+            f"Expected {opt_label} optional header (0x{expected_magic:04X}), got 0x{magic:04X}"
+        )
         return res
 
     os_maj, os_min = struct.unpack_from("<HH", data, opt_off + 40)
     sub_maj, sub_min = struct.unpack_from("<HH", data, opt_off + 48)
     subsystem = struct.unpack_from("<H", data, opt_off + 68)[0]
-    num_rva_sizes = struct.unpack_from("<I", data, opt_off + 108)[0]
+    num_rva_off = opt_off + (108 if is_pe32_plus else 92)
+    dd_off = opt_off + (112 if is_pe32_plus else 96)
+    num_rva_sizes = struct.unpack_from("<I", data, num_rva_off)[0]
 
     res.os_version = (os_maj, os_min)
     res.subsystem_version = (sub_maj, sub_min)
     res.subsystem = subsystem
 
-    if subsystem != IMAGE_SUBSYSTEM_NATIVE:
-        res.errors.append(f"Subsystem must be NATIVE (1), got {subsystem}")
+    if usermode:
+        if subsystem not in (IMAGE_SUBSYSTEM_WINDOWS_GUI, IMAGE_SUBSYSTEM_WINDOWS_CUI):
+            res.errors.append(f"User-mode subsystem must be GUI (2) or CUI (3), got {subsystem}")
+    else:
+        if subsystem != IMAGE_SUBSYSTEM_NATIVE:
+            res.errors.append(f"Subsystem must be NATIVE (1), got {subsystem}")
 
-    if not _version_le_win81(res.subsystem_version):
+    if not _version_le_win7(res.subsystem_version):
         res.errors.append(
-            f"Subsystem version {sub_maj}.{sub_min} exceeds Windows 8.1 ceiling (6.3)"
+            f"Subsystem version {sub_maj}.{sub_min} exceeds Windows 7 ceiling (6.1)"
         )
-    if not _version_le_win81(res.os_version):
+    if not _version_le_win7(res.os_version):
         res.errors.append(
-            f"OS version {os_maj}.{os_min} exceeds Windows 8.1 ceiling (6.3)"
+            f"OS version {os_maj}.{os_min} exceeds Windows 7 ceiling (6.1)"
         )
 
     sec_off = opt_off + opt_size
@@ -232,7 +264,6 @@ def audit_pe_bytes(data: bytes) -> PeAuditResult:
         sec_name = raw_name.split(b"\x00", 1)[0].decode("ascii", errors="replace")
         sections.append(PeSection(sec_name, v_size, v_addr, r_size, r_off))
 
-    dd_off = opt_off + 112
     data_dirs: list[tuple[int, int]] = []
     for i in range(min(num_rva_sizes, 16)):
         if dd_off + (i + 1) * 8 <= opt_off + opt_size:
@@ -254,7 +285,7 @@ def audit_pe_bytes(data: bytes) -> PeAuditResult:
                 break
             dll_name = _read_cstr(data, _rva_to_offset(name_rva, sections, len(data)))
             thunk_rva = orig_first_thunk if orig_first_thunk != 0 else first_thunk
-            syms = _parse_import_thunks(data, sections, thunk_rva, is_pe32_plus=True)
+            syms = _parse_import_thunks(data, sections, thunk_rva, is_pe32_plus=is_pe32_plus)
             res.imports.setdefault(dll_name, []).extend(syms)
             cur += 20
 
@@ -270,35 +301,41 @@ def audit_pe_bytes(data: bytes) -> PeAuditResult:
             if attrs == 0 and dll_name_rva == 0 and int_rva == 0:
                 break
             dll_name = _read_cstr(data, _rva_to_offset(dll_name_rva, sections, len(data)))
-            syms = _parse_import_thunks(data, sections, int_rva, is_pe32_plus=True)
+            syms = _parse_import_thunks(data, sections, int_rva, is_pe32_plus=is_pe32_plus)
             res.delay_imports.setdefault(dll_name, []).extend(syms)
             cur += 32
 
-    _validate_imports(res.imports, "import", res.errors)
-    _validate_imports(res.delay_imports, "delay-import", res.errors)
+    if not usermode:
+        _validate_imports(res.imports, "import", res.machine, res.errors)
+        _validate_imports(res.delay_imports, "delay-import", res.machine, res.errors)
     return res
 
 
 def _validate_imports(
     table: dict[str, list[str]],
     kind: str,
+    machine: int,
     errors: list[str],
 ) -> None:
     for dll_name, syms in table.items():
         dll_lower = dll_name.lower()
         if dll_lower not in ALLOWED_KERNEL_DLLS:
-            errors.append(f"Disallowed {kind} module '{dll_name}' (not in Windows 8.1 WDM allowlist)")
+            errors.append(f"Disallowed {kind} module '{dll_name}' (not in Windows 7 WDM allowlist)")
         for sym in syms:
             if sym in FORBIDDEN_SYMBOLS or any(sym.startswith(pfx) for pfx in FORBIDDEN_PREFIXES):
-                errors.append(f"Forbidden post-Win8.1/KMDF {kind} '{dll_name}!{sym}'")
+                errors.append(f"Forbidden post-Win7/KMDF {kind} '{dll_name}!{sym}'")
+            if machine == IMAGE_FILE_MACHINE_I386 and sym in FORBIDDEN_X86_SYMBOLS:
+                errors.append(f"Forbidden x86 PE32 {kind} '{dll_name}!{sym}'")
 
 
-def build_synthetic_pe64(
+def _build_synthetic_pe(
     imports: dict[str, Iterable[str]],
-    subsystem_version: tuple[int, int] = (6, 3),
-    os_version: tuple[int, int] = (6, 3),
+    subsystem_version: tuple[int, int] = (6, 1),
+    os_version: tuple[int, int] = (6, 1),
+    subsystem: int = IMAGE_SUBSYSTEM_NATIVE,
+    is_pe32_plus: bool = True,
 ) -> bytes:
-    """Construct a minimal valid PE32+ x64 native .sys binary in memory for self-tests."""
+    """Construct a minimal valid PE32 or PE32+ binary in memory for self-tests."""
     section_rva = 0x1000
     section_raw_off = 0x200
 
@@ -314,10 +351,13 @@ def build_synthetic_pe64(
         if len(buf) & 1:
             buf.append(0)
 
-    def align_8(buf: bytearray) -> None:
-        rem = len(buf) & 7
+    def align_thunk(buf: bytearray) -> None:
+        mask = 7 if is_pe32_plus else 3
+        rem = len(buf) & mask
         if rem:
-            buf.extend(b"\x00" * (8 - rem))
+            buf.extend(b"\x00" * ((mask + 1) - rem))
+
+    thunk_fmt = "<Q" if is_pe32_plus else "<I"
 
     for dll_name, sym_list in imports.items():
         syms = list(sym_list)
@@ -332,16 +372,16 @@ def build_synthetic_pe64(
             body.extend(sym.encode("ascii") + b"\x00")
             align_even(body)
 
-        align_8(body)
+        align_thunk(body)
         ilt_rel = len(body)
         for hn_rel in hint_name_rels:
-            body.extend(struct.pack("<Q", section_rva + hn_rel))
-        body.extend(struct.pack("<Q", 0))
+            body.extend(struct.pack(thunk_fmt, section_rva + hn_rel))
+        body.extend(struct.pack(thunk_fmt, 0))
 
         iat_rel = len(body)
         for hn_rel in hint_name_rels:
-            body.extend(struct.pack("<Q", section_rva + hn_rel))
-        body.extend(struct.pack("<Q", 0))
+            body.extend(struct.pack(thunk_fmt, section_rva + hn_rel))
+        body.extend(struct.pack(thunk_fmt, 0))
 
         descriptors.append((ilt_rel, name_rel, iat_rel))
 
@@ -366,26 +406,32 @@ def build_synthetic_pe64(
     struct.pack_into("<I", dos_hdr, 0x3C, 0x40)
 
     pe_sig = b"PE\x00\x00"
+    machine = IMAGE_FILE_MACHINE_AMD64 if is_pe32_plus else IMAGE_FILE_MACHINE_I386
+    opt_size = 240 if is_pe32_plus else 224
+    characteristics = 0x0022 if is_pe32_plus else 0x0102
     coff = struct.pack(
         "<HHIIIHH",
-        IMAGE_FILE_MACHINE_AMD64,
+        machine,
         1,          # NumberOfSections
         0, 0, 0,
-        240,        # SizeOfOptionalHeader (PE32+ with 16 data directories)
-        0x0022,     # Characteristics (EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE)
+        opt_size,
+        characteristics,
     )
 
-    opt = bytearray(240)
-    struct.pack_into("<H", opt, 0, IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+    opt = bytearray(opt_size)
+    magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC if is_pe32_plus else IMAGE_NT_OPTIONAL_HDR32_MAGIC
+    struct.pack_into("<H", opt, 0, magic)
     struct.pack_into("<I", opt, 32, 0x1000)                  # SectionAlignment
     struct.pack_into("<I", opt, 36, 0x200)                   # FileAlignment
     struct.pack_into("<HH", opt, 40, os_version[0], os_version[1])
     struct.pack_into("<HH", opt, 48, subsystem_version[0], subsystem_version[1])
     struct.pack_into("<I", opt, 56, 0x3000)                  # SizeOfImage
     struct.pack_into("<I", opt, 60, section_raw_off)         # SizeOfHeaders
-    struct.pack_into("<H", opt, 68, IMAGE_SUBSYSTEM_NATIVE)  # Subsystem
-    struct.pack_into("<I", opt, 108, 16)                     # NumberOfRvaAndSizes
-    struct.pack_into("<II", opt, 112 + 1 * 8, section_rva, desc_table_size)
+    struct.pack_into("<H", opt, 68, subsystem)               # Subsystem
+    num_rva_off = 108 if is_pe32_plus else 92
+    dd_off = 112 if is_pe32_plus else 96
+    struct.pack_into("<I", opt, num_rva_off, 16)             # NumberOfRvaAndSizes
+    struct.pack_into("<II", opt, dd_off + 1 * 8, section_rva, desc_table_size)
 
     sec_hdr = struct.pack(
         "<8sIIIIIIHHI",
@@ -405,70 +451,145 @@ def build_synthetic_pe64(
     return bytes(headers) + padded_body
 
 
+def build_synthetic_pe64(
+    imports: dict[str, Iterable[str]],
+    subsystem_version: tuple[int, int] = (6, 1),
+    os_version: tuple[int, int] = (6, 1),
+    subsystem: int = IMAGE_SUBSYSTEM_NATIVE,
+) -> bytes:
+    """Construct a minimal valid PE32+ x64 binary in memory for self-tests."""
+    return _build_synthetic_pe(
+        imports=imports,
+        subsystem_version=subsystem_version,
+        os_version=os_version,
+        subsystem=subsystem,
+        is_pe32_plus=True,
+    )
+
+
+def build_synthetic_pe32(
+    imports: dict[str, Iterable[str]],
+    subsystem_version: tuple[int, int] = (6, 1),
+    os_version: tuple[int, int] = (6, 1),
+    subsystem: int = IMAGE_SUBSYSTEM_NATIVE,
+) -> bytes:
+    """Construct a minimal valid PE32 x86 binary in memory for self-tests."""
+    return _build_synthetic_pe(
+        imports=imports,
+        subsystem_version=subsystem_version,
+        os_version=os_version,
+        subsystem=subsystem,
+        is_pe32_plus=False,
+    )
+
+
 def run_self_test() -> int:
-    print("[self-test] Case 1: clean Windows 8.1 x64 WDM driver imports (expect PASS)")
-    clean_pe = build_synthetic_pe64(
-        imports={
-            "ntoskrnl.exe": [
-                "ExAllocatePoolWithTag",
-                "ExFreePoolWithTag",
-                "IoAllocateIrp",
-                "IoCancelIrp",
-                "IoFreeIrp",
-                "ExInitializeRundownProtection",
-            ],
-            "portcls.sys": [
-                "PcInitializeAdapterDriver",
-                "PcRegisterSubdevice",
-                "PcCreateSubdeviceDescriptor",
-            ],
-            "usbd.sys": [
-                "USBD_CreateConfigurationRequestEx",
-                "USBD_ParseConfigurationDescriptorEx",
-            ],
-        },
+    clean_kernel_imports = {
+        "ntoskrnl.exe": [
+            "ExAllocatePoolWithTag",
+            "ExFreePoolWithTag",
+            "IoAllocateIrp",
+            "IoCancelIrp",
+            "IoFreeIrp",
+            "ExInitializeRundownProtection",
+        ],
+        "portcls.sys": [
+            "PcInitializeAdapterDriver",
+            "PcRegisterSubdevice",
+            "PcCreateSubdeviceDescriptor",
+        ],
+        "usbd.sys": [
+            "USBD_CreateConfigurationRequestEx",
+            "USBD_ParseConfigurationDescriptorEx",
+        ],
+    }
+
+    print("[self-test] Case 1: clean Win7 x64 (6.1) WDM driver imports (expect PASS)")
+    clean_pe64 = build_synthetic_pe64(
+        imports=clean_kernel_imports,
+        subsystem_version=(6, 1),
+        os_version=(6, 1),
+    )
+    r_clean64 = audit_pe_bytes(clean_pe64)
+    if not r_clean64.ok:
+        print(f"SELF-TEST FAILURE: expected clean Win7 x64 PE to pass, got errors: {r_clean64.errors}")
+        return 1
+
+    print("[self-test] Case 2: clean Win7 x86 (6.1) PE32 WDM driver imports (expect PASS)")
+    clean_pe32 = build_synthetic_pe32(
+        imports=clean_kernel_imports,
+        subsystem_version=(6, 1),
+        os_version=(6, 1),
+    )
+    r_clean32 = audit_pe_bytes(clean_pe32)
+    if not r_clean32.ok:
+        print(f"SELF-TEST FAILURE: expected clean Win7 x86 PE32 to pass, got errors: {r_clean32.errors}")
+        return 1
+
+    print("[self-test] Case 3: Win8.1 (6.3) subsystem/os on kernel PE (expect FAIL)")
+    win81_subsys = build_synthetic_pe64(
+        imports={"ntoskrnl.exe": ["ExAllocatePoolWithTag"]},
         subsystem_version=(6, 3),
         os_version=(6, 3),
     )
-    r_clean = audit_pe_bytes(clean_pe)
-    if not r_clean.ok:
-        print(f"SELF-TEST FAILURE: expected clean Win8.1 PE to pass, got errors: {r_clean.errors}")
+    r_win81 = audit_pe_bytes(win81_subsys)
+    if r_win81.ok:
+        print("SELF-TEST FAILURE: expected subsystem (6, 3) to fail Win7 (6.1) ceiling")
         return 1
 
-    print("[self-test] Case 2: synthetic Win10 ExAllocatePool2 import (expect FAIL)")
+    print("[self-test] Case 4: synthetic Win8+ imports ExAllocatePoolWithTagPriority & PoFxRegisterDevice (expect FAIL)")
+    bad_win8 = build_synthetic_pe64(
+        imports={"ntoskrnl.exe": ["ExAllocatePoolWithTagPriority", "PoFxRegisterDevice"]},
+        subsystem_version=(6, 1),
+        os_version=(6, 1),
+    )
+    r_win8 = audit_pe_bytes(bad_win8)
+    if r_win8.ok or len(r_win8.errors) < 2:
+        print(f"SELF-TEST FAILURE: expected Win8+ APIs to fail, got ok={r_win8.ok}, errors={r_win8.errors}")
+        return 1
+
+    print("[self-test] Case 5: IoIs32bitProcess forbidden on x86 PE32, allowed on x64 PE32+ (expect x86 FAIL, x64 PASS)")
+    x86_32bit_proc = build_synthetic_pe32(
+        imports={"ntoskrnl.exe": ["IoIs32bitProcess"]},
+        subsystem_version=(6, 1),
+        os_version=(6, 1),
+    )
+    r_x86_32 = audit_pe_bytes(x86_32bit_proc)
+    if r_x86_32.ok or not any("IoIs32bitProcess" in e for e in r_x86_32.errors):
+        print(f"SELF-TEST FAILURE: expected x86 IoIs32bitProcess to fail, got ok={r_x86_32.ok}, errors={r_x86_32.errors}")
+        return 1
+
+    x64_32bit_proc = build_synthetic_pe64(
+        imports={"ntoskrnl.exe": ["IoIs32bitProcess"]},
+        subsystem_version=(6, 1),
+        os_version=(6, 1),
+    )
+    r_x64_32 = audit_pe_bytes(x64_32bit_proc)
+    if not r_x64_32.ok:
+        print(f"SELF-TEST FAILURE: expected x64 IoIs32bitProcess to pass, got errors: {r_x64_32.errors}")
+        return 1
+
+    print("[self-test] Case 6: Win10 ExAllocatePool2, KMDF WdfVersionBind, and subsystem 10.0 (expect FAIL)")
     bad_pool2 = build_synthetic_pe64(
         imports={"ntoskrnl.exe": ["ExAllocatePool2", "IoAllocateIrp"]},
-        subsystem_version=(6, 3),
-        os_version=(6, 3),
+        subsystem_version=(6, 1),
+        os_version=(6, 1),
     )
     r_pool2 = audit_pe_bytes(bad_pool2)
     if r_pool2.ok or not any("ExAllocatePool2" in e for e in r_pool2.errors):
         print(f"SELF-TEST FAILURE: expected ExAllocatePool2 to fail, got ok={r_pool2.ok}, errors={r_pool2.errors}")
         return 1
 
-    print("[self-test] Case 3: synthetic KMDF WdfVersionBind import (expect FAIL)")
     bad_kmdf = build_synthetic_pe64(
         imports={"wdfldr.sys": ["WdfVersionBind", "WdfVersionUnbind"]},
-        subsystem_version=(6, 3),
-        os_version=(6, 3),
+        subsystem_version=(6, 1),
+        os_version=(6, 1),
     )
     r_kmdf = audit_pe_bytes(bad_kmdf)
     if r_kmdf.ok or not any("WdfVersionBind" in e for e in r_kmdf.errors):
         print(f"SELF-TEST FAILURE: expected WdfVersionBind to fail, got ok={r_kmdf.ok}, errors={r_kmdf.errors}")
         return 1
 
-    print("[self-test] Case 4: synthetic post-Win8.1 IoGetActivityIdIrp & KeQueryUnbiasedInterruptTimePrecise (expect FAIL)")
-    bad_win10 = build_synthetic_pe64(
-        imports={"ntoskrnl.exe": ["IoGetActivityIdIrp", "KeQueryUnbiasedInterruptTimePrecise"]},
-        subsystem_version=(6, 3),
-        os_version=(6, 3),
-    )
-    r_win10 = audit_pe_bytes(bad_win10)
-    if r_win10.ok or len(r_win10.errors) < 2:
-        print(f"SELF-TEST FAILURE: expected Win10 APIs to fail, got ok={r_win10.ok}, errors={r_win10.errors}")
-        return 1
-
-    print("[self-test] Case 5: synthetic subsystem 10.0 > 6.3 (expect FAIL)")
     bad_subsys = build_synthetic_pe64(
         imports={"ntoskrnl.exe": ["ExAllocatePoolWithTag"]},
         subsystem_version=(10, 0),
@@ -479,15 +600,57 @@ def run_self_test() -> int:
         print("SELF-TEST FAILURE: expected subsystem 10.0 to fail")
         return 1
 
-    print("PASS: self-test validated clean Win 8.1 x64 pass and synthetic Win10/KMDF/subsystem failures")
+    print("[self-test] Case 7: --usermode PE32/PE32+ GUI/CUI (6.1) PASS and (6.3) FAIL")
+    for label, builder in (("PE32+", build_synthetic_pe64), ("PE32", build_synthetic_pe32)):
+        for sub_name, sub_id in (("GUI", 2), ("CUI", 3)):
+            um_ok = builder(
+                imports={"KERNEL32.dll": ["GetCurrentProcessId"]},
+                subsystem_version=(6, 1),
+                os_version=(6, 1),
+                subsystem=sub_id,
+            )
+            r_um_ok = audit_pe_bytes(um_ok, usermode=True)
+            if not r_um_ok.ok:
+                print(f"SELF-TEST FAILURE: expected {label} {sub_name} (6.1) usermode to pass, got errors: {r_um_ok.errors}")
+                return 1
+
+            um_bad = builder(
+                imports={"KERNEL32.dll": ["GetCurrentProcessId"]},
+                subsystem_version=(6, 3),
+                os_version=(6, 3),
+                subsystem=sub_id,
+            )
+            r_um_bad = audit_pe_bytes(um_bad, usermode=True)
+            if r_um_bad.ok:
+                print(f"SELF-TEST FAILURE: expected {label} {sub_name} (6.3) usermode to fail")
+                return 1
+
+    um_native = build_synthetic_pe64(
+        imports={"KERNEL32.dll": ["GetCurrentProcessId"]},
+        subsystem_version=(6, 1),
+        os_version=(6, 1),
+        subsystem=IMAGE_SUBSYSTEM_NATIVE,
+    )
+    if audit_pe_bytes(um_native, usermode=True).ok:
+        print("SELF-TEST FAILURE: expected NATIVE (1) subsystem to fail under --usermode")
+        return 1
+
+    print("PASS: self-test validated Win7 6.1 PE32/PE32+, Win8+/Win10/KMDF/x86 bans, and --usermode checks")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Verify driver PE imports and subsystem for Windows 8.1 x64")
-    parser.add_argument("binary", nargs="?", help="Path to x64 .sys driver binary")
+    parser = argparse.ArgumentParser(
+        description="Verify PE imports and subsystem ceiling for Windows 7+ (x64/x86)"
+    )
+    parser.add_argument("binary", nargs="?", help="Path to PE binary (.sys, .dll, or .exe)")
     parser.add_argument("--self-test", action="store_true", help="Run built-in RED/GREEN PE audit self-tests")
     parser.add_argument("--verbose", action="store_true", help="Print all parsed import modules and symbols")
+    parser.add_argument(
+        "--usermode",
+        action="store_true",
+        help="Validate user-mode DLL/EXE (GUI/CUI subsystem <= 6.1; skip kernel import allowlist)",
+    )
     parser.add_argument(
         "--emit-bad-pe",
         metavar="PATH",
@@ -501,22 +664,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.emit_bad_pe:
         bad_bytes = build_synthetic_pe64(
             imports={"ntoskrnl.exe": ["ExAllocatePool2", "IoAllocateIrp"], "wdfldr.sys": ["WdfVersionBind"]},
-            subsystem_version=(6, 3),
-            os_version=(6, 3),
+            subsystem_version=(6, 1),
+            os_version=(6, 1),
         )
         Path(args.emit_bad_pe).write_bytes(bad_bytes)
         print(f"Wrote synthetic failing PE to {args.emit_bad_pe}")
         return 0
 
     if not args.binary:
-        parser.error("Provide a .sys binary path or --self-test")
+        parser.error("Provide a binary path or --self-test")
 
     target = Path(args.binary)
     if not target.is_file():
         print(f"FAIL: binary not found: {target}", file=sys.stderr)
         return 1
 
-    res = audit_pe_bytes(target.read_bytes())
+    res = audit_pe_bytes(target.read_bytes(), usermode=args.usermode)
     if args.verbose:
         print(
             f"PE info: machine=0x{res.machine:04X}, subsystem={res.subsystem} "
@@ -533,9 +696,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
+    arch = "x64" if res.machine == IMAGE_FILE_MACHINE_AMD64 else "x86"
+    mode = "user-mode" if args.usermode else "kernel"
     total_syms = sum(len(s) for s in res.imports.values())
     print(
-        f"PASS: all imports compatible with Windows 8.1 x64 "
+        f"PASS: {mode} PE compatible with Windows 7 {arch} "
         f"(subsystem={res.subsystem_version[0]}.{res.subsystem_version[1]}, "
         f"os={res.os_version[0]}.{res.os_version[1]}, "
         f"modules={len(res.imports)}, symbols={total_syms})"
