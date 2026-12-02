@@ -806,13 +806,7 @@ static NTSTATUS DsOrcaAsioIoctlSetSafeMode(
     }
 
     req = (const DSORCA_SAFE_MODE_REQ*)SysBuf;
-    {
-        LONG newSafe = req->safe_mode_enabled ? 1 : 0;
-        LONG oldSafe = InterlockedExchange(&DevExt->UsbEngine.SafeModeEnabled, newSafe);
-        if (oldSafe != newSafe) {
-            DsOrcaUsbRefreshSafeModeIfWdmOnly(&DevExt->UsbEngine);
-        }
-    }
+    InterlockedExchange(&DevExt->UsbEngine.SafeModeEnabled, req->safe_mode_enabled ? 1 : 0);
     return STATUS_SUCCESS;
 }
 
