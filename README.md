@@ -4,7 +4,7 @@
 
 # Driver Windows Native & Control Panel — Dolphin Sound DS-ORCA MK3
 
-Driver *open-source* buatan komunitas untuk **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) di **Windows 7 (RTM / SP1), 8.1, 10, dan 11 (64-bit & 32-bit)**.
+Driver *open-source* buatan komunitas untuk **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) di **Windows 7 (RTM / SP1), 8.1, 10 (32-bit dan 64-bit), dan 11**.
 
 Dirancang khusus untuk kebutuhan *home recording* supaya DS-ORCA MK3 bisa langsung dipakai rekaman dan *mixing* layaknya *audio interface* studio profesional — **dengan ASIO native, multi-client audio, dan Control Panel di System Tray, tanpa perlu ASIO4ALL atau Voicemeeter**.
 
@@ -27,7 +27,7 @@ Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel
 
 ## Fitur Utama
 
-- **Jalan di Windows 7 (RTM Build 7600 / SP1), 8.1, 10, dan 11 (64-bit & 32-bit):** Termasuk Windows 7 RTM polos tanpa SP1 dan tanpa update SHA-2! Driver kernel (`x64` & `x86`) memakai *runtime NX opt-in* (`POOL_NX_OPTIN=1`) sehingga tetap aman di Windows 7 sambil mempertahankan proteksi memori NX penuh di Windows 8.1 / 10 / 11.
+- **Jalan di Windows 7 (RTM Build 7600 / SP1), 8.1, 10 (32-bit dan 64-bit), dan 11:** Termasuk Windows 7 RTM polos tanpa SP1 dan tanpa update SHA-2! Driver kernel (`x64` & `x86`) memakai *runtime NX opt-in* (`POOL_NX_OPTIN=1`) sehingga tetap aman di Windows 7 sambil mempertahankan proteksi memori NX penuh di Windows 8.1 / 10 / 11.
 - **ASIO Native (64-bit & 32-bit):** Mendukung DAW 64-bit maupun 32-bit (termasuk WOW64 di Windows 64-bit dan native 32-bit di Windows x86) — sudah dites stabil di **Pro Tools 12.5**, **Nuendo 14**, **FL Studio**, **REAPER**, **Ableton Live**, dan **Adobe Audition** dengan *sample rate* `44.1 / 48 / 96 kHz` (hingga `192 kHz`) dan *buffer size* `64`–`2048` samples.
 - **Multi-Client Audio (DAW & Suara Windows Bunyi Barengan):** Buka DAW sambil memutar referensi di YouTube, Spotify, atau mengecek sampel di Explorer tanpa rebutan *soundcard* — meskipun *sample rate* Windows dan DAW berbeda.
 - **Control Panel di System Tray (`ds_orca_panel.exe`, native x64 & x86):**
