@@ -682,6 +682,16 @@ struct LiveHostState {
     uint64_t lastSysTime = 0;
     HANDLE fiftyDoneEvent = nullptr;
 
+    // Audible tone generator state (used only by --tone mode)
+    bool toneEnabled = false;
+    double sampleRate = 48000.0;
+    double toneFreqHz = 440.0;
+    double toneAmp = 0.25;
+    double tonePhase = 0.0;
+    uint64_t toneFramesSent = 0;
+    std::atomic<uint32_t> inPeakAbsL{ 0 };
+    std::atomic<uint32_t> inPeakAbsR{ 0 };
+
     void Reset() {
         asio = nullptr;
         numChannels = 4;
@@ -693,16 +703,98 @@ struct LiveHostState {
         lastSamplePos = 0;
         lastSysTime = 0;
         fiftyDoneEvent = nullptr;
+        toneEnabled = false;
+        sampleRate = 48000.0;
+        toneFreqHz = 440.0;
+        toneAmp = 0.25;
+        tonePhase = 0.0;
+        toneFramesSent = 0;
+        inPeakAbsL.store(0);
+        inPeakAbsR.store(0);
     }
 };
 
 static LiveHostState g_live{};
 
+static void UpdateAtomicMax(std::atomic<uint32_t>& target, uint32_t val) {
+    uint32_t cur = target.load(std::memory_order_relaxed);
+    while (val > cur && !target.compare_exchange_weak(cur, val, std::memory_order_relaxed)) {
+    }
+}
+
 static void LiveBufferSwitch(long doubleBufferIndex, ASIOBool) {
     long idx = doubleBufferIndex & 1L;
-    for (long c = 0; c < g_live.numChannels; ++c) {
-        if (!g_live.bufferInfos[c].isInput && g_live.bufferInfos[c].buffers[idx] != nullptr) {
-            std::memset(g_live.bufferInfos[c].buffers[idx], 0, static_cast<size_t>(g_live.bufferSamples) * sizeof(int32_t));
+    if (g_live.toneEnabled && g_live.sampleRate > 0.0) {
+        const double twoPi = 6.28318530717958647692;
+        const double phaseInc = twoPi * g_live.toneFreqHz / g_live.sampleRate;
+        const double maxScale = g_live.toneAmp * 2147483647.0;
+        const uint64_t fadeFrames = static_cast<uint64_t>(g_live.sampleRate * 0.005); // 5 ms soft ramp-in
+
+        int32_t* outL = nullptr;
+        int32_t* outR = nullptr;
+        const int32_t* inL = nullptr;
+        const int32_t* inR = nullptr;
+
+        for (long c = 0; c < g_live.numChannels; ++c) {
+            if (g_live.bufferInfos[c].buffers[idx] == nullptr) {
+                continue;
+            }
+            if (g_live.bufferInfos[c].isInput) {
+                if (g_live.bufferInfos[c].channelNum == 0) {
+                    inL = static_cast<const int32_t*>(g_live.bufferInfos[c].buffers[idx]);
+                } else if (g_live.bufferInfos[c].channelNum == 1) {
+                    inR = static_cast<const int32_t*>(g_live.bufferInfos[c].buffers[idx]);
+                }
+            } else {
+                if (g_live.bufferInfos[c].channelNum == 0) {
+                    outL = static_cast<int32_t*>(g_live.bufferInfos[c].buffers[idx]);
+                } else if (g_live.bufferInfos[c].channelNum == 1) {
+                    outR = static_cast<int32_t*>(g_live.bufferInfos[c].buffers[idx]);
+                }
+            }
+        }
+
+        uint32_t peakL = 0;
+        uint32_t peakR = 0;
+        double phase = g_live.tonePhase;
+        for (long i = 0; i < g_live.bufferSamples; ++i) {
+            double env = 1.0;
+            if (fadeFrames > 0 && g_live.toneFramesSent < fadeFrames) {
+                env = static_cast<double>(g_live.toneFramesSent) / static_cast<double>(fadeFrames);
+            }
+            double v = std::sin(phase) * maxScale * env;
+            int32_t sample = static_cast<int32_t>(v);
+            if (outL != nullptr) {
+                outL[i] = sample;
+            }
+            if (outR != nullptr) {
+                outR[i] = sample;
+            }
+            phase += phaseInc;
+            if (phase >= twoPi) {
+                phase -= twoPi;
+            }
+            ++g_live.toneFramesSent;
+
+            if (inL != nullptr) {
+                int64_t a = inL[i];
+                uint32_t u = static_cast<uint32_t>(a < 0 ? -a : a);
+                if (u > peakL) peakL = u;
+            }
+            if (inR != nullptr) {
+                int64_t a = inR[i];
+                uint32_t u = static_cast<uint32_t>(a < 0 ? -a : a);
+                if (u > peakR) peakR = u;
+            }
+        }
+        g_live.tonePhase = phase;
+        UpdateAtomicMax(g_live.inPeakAbsL, peakL);
+        UpdateAtomicMax(g_live.inPeakAbsR, peakR);
+    } else {
+        for (long c = 0; c < g_live.numChannels; ++c) {
+            if (!g_live.bufferInfos[c].isInput && g_live.bufferInfos[c].buffers[idx] != nullptr) {
+                std::memset(g_live.bufferInfos[c].buffers[idx], 0, static_cast<size_t>(g_live.bufferSamples) * sizeof(int32_t));
+            }
         }
     }
     if (g_live.asio != nullptr) {
@@ -982,6 +1074,189 @@ static int RunLiveTests(const wchar_t* dllPath, DWORD holdMs, double requestedRa
     return 0;
 }
 
+static std::atomic<bool> g_toneStopRequested{ false };
+
+static BOOL WINAPI ToneConsoleCtrlHandler(DWORD ctrlType) {
+    if (ctrlType == CTRL_C_EVENT || ctrlType == CTRL_BREAK_EVENT || ctrlType == CTRL_CLOSE_EVENT) {
+        g_toneStopRequested.store(true);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static int RunToneTest(const wchar_t* dllPath, double seconds, double requestedRate, long requestedBuf, double freqHz, double amp) {
+    if (seconds <= 0.0) seconds = 5.0;
+    if (freqHz < 20.0 || freqHz > 20000.0) freqHz = 440.0;
+    if (amp <= 0.0 || amp > 0.95) amp = 0.25;
+
+    std::printf("=== DS-ORCA MK3 Audible ASIO Tone Test (%.1f s, %.1f Hz, amp=%.2f) ===\n", seconds, freqHz, amp);
+
+    HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (comHr == RPC_E_CHANGED_MODE) {
+        comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    }
+    if (FAILED(comHr)) {
+        std::fprintf(stderr, "CoInitializeEx failed: hr=0x%08lX\n", static_cast<unsigned long>(comHr));
+        return 1;
+    }
+
+    HMODULE hDll = nullptr;
+    IClassFactory* factory = nullptr;
+    IASIO* asio = nullptr;
+
+    if (dllPath != nullptr && dllPath[0] != L'\0') {
+        hDll = LoadLibraryW(dllPath);
+        if (hDll == nullptr) {
+            std::fprintf(stderr, "LoadLibraryW(%ls) failed: err=%lu\n", dllPath, static_cast<unsigned long>(GetLastError()));
+            CoUninitialize();
+            return 1;
+        }
+        using PFN_DllGetClassObject = HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, LPVOID*);
+        auto pGetClass = reinterpret_cast<PFN_DllGetClassObject>(GetProcAddress(hDll, "DllGetClassObject"));
+        if (pGetClass == nullptr ||
+            FAILED(pGetClass(kClsidDsOrcaAsio, IID_IClassFactory, reinterpret_cast<void**>(&factory))) ||
+            FAILED(factory->CreateInstance(nullptr, kClsidDsOrcaAsio, reinterpret_cast<void**>(&asio)))) {
+            std::fprintf(stderr, "Failed to create IASIO instance from %ls\n", dllPath);
+            if (factory) factory->Release();
+            FreeLibrary(hDll);
+            CoUninitialize();
+            return 1;
+        }
+    } else {
+        HRESULT hr = CoCreateInstance(
+            kClsidDsOrcaAsio,
+            nullptr,
+            CLSCTX_INPROC_SERVER,
+            kClsidDsOrcaAsio,
+            reinterpret_cast<void**>(&asio));
+        if (FAILED(hr) || asio == nullptr) {
+            std::fprintf(stderr, "CoCreateInstance failed: hr=0x%08lX (is DS-ORCA MK3 ASIO DLL registered?)\n", static_cast<unsigned long>(hr));
+            CoUninitialize();
+            return 1;
+        }
+    }
+
+    char drvName[32] = {};
+    asio->getDriverName(drvName);
+    if (asio->init(nullptr) != ASIOTrue) {
+        char err[124] = {};
+        asio->getErrorMessage(err);
+        std::fprintf(stderr, "asio->init(NULL) failed: %s\n", err);
+        asio->Release();
+        if (factory) factory->Release();
+        if (hDll) FreeLibrary(hDll);
+        CoUninitialize();
+        return 1;
+    }
+
+    if (requestedRate > 0.0) {
+        ASIOError srErr = asio->setSampleRate(requestedRate);
+        if (srErr != ASE_OK) {
+            std::fprintf(stderr, "setSampleRate(%.0f) failed: err=%ld\n", requestedRate, srErr);
+            asio->Release();
+            if (factory) factory->Release();
+            if (hDll) FreeLibrary(hDll);
+            CoUninitialize();
+            return 1;
+        }
+    }
+
+    ASIOSampleRate curRate = 48000.0;
+    asio->getSampleRate(&curRate);
+
+    long minSz = 0, maxSz = 0, prefSz = 256, gran = 0;
+    asio->getBufferSize(&minSz, &maxSz, &prefSz, &gran);
+    long activeBuf = (requestedBuf > 0) ? requestedBuf : prefSz;
+
+    g_live.Reset();
+    g_live.asio = asio;
+    g_live.numChannels = 4;
+    g_live.bufferSamples = activeBuf;
+    g_live.toneEnabled = true;
+    g_live.sampleRate = curRate;
+    g_live.toneFreqHz = freqHz;
+    g_live.toneAmp = amp;
+    g_live.bufferInfos[0] = { ASIOTrue, 0, { nullptr, nullptr } };
+    g_live.bufferInfos[1] = { ASIOTrue, 1, { nullptr, nullptr } };
+    g_live.bufferInfos[2] = { ASIOFalse, 0, { nullptr, nullptr } };
+    g_live.bufferInfos[3] = { ASIOFalse, 1, { nullptr, nullptr } };
+
+    ASIOCallbacks callbacks{};
+    callbacks.bufferSwitch = LiveBufferSwitch;
+    callbacks.sampleRateDidChange = LiveSampleRateDidChange;
+    callbacks.asioMessage = LiveAsioMessage;
+    callbacks.bufferSwitchTimeInfo = LiveBufferSwitchTimeInfo;
+
+    ASIOError err = asio->createBuffers(g_live.bufferInfos, 4, activeBuf, &callbacks);
+    if (err != ASE_OK) {
+        std::fprintf(stderr, "createBuffers(%ld) failed: err=%ld\n", activeBuf, err);
+        asio->Release();
+        if (factory) factory->Release();
+        if (hDll) FreeLibrary(hDll);
+        CoUninitialize();
+        return 1;
+    }
+
+    long inLat = 0, outLat = 0;
+    asio->getLatencies(&inLat, &outLat);
+    std::printf("[INFO] Driver='%s' Rate=%.0f Hz Buffer=%ld samples Latency=(in=%ld, out=%ld)\n",
+        drvName, curRate, activeBuf, inLat, outLat);
+    std::printf("[INFO] Playing %.1f Hz stereo sine tone via ASIO for %.1f s (Ctrl+C to stop early)...\n",
+        freqHz, seconds);
+    std::fflush(stdout);
+
+    g_toneStopRequested.store(false);
+    SetConsoleCtrlHandler(ToneConsoleCtrlHandler, TRUE);
+
+    err = asio->start();
+    if (err != ASE_OK) {
+        std::fprintf(stderr, "asio->start() failed: err=%ld\n", err);
+        SetConsoleCtrlHandler(ToneConsoleCtrlHandler, FALSE);
+        asio->disposeBuffers();
+        asio->Release();
+        if (factory) factory->Release();
+        if (hDll) FreeLibrary(hDll);
+        CoUninitialize();
+        return 1;
+    }
+
+    const ULONGLONG startTick = GetTickCount64();
+    const ULONGLONG targetMs = static_cast<ULONGLONG>(seconds * 1000.0);
+    while (!g_toneStopRequested.load()) {
+        ULONGLONG elapsed = GetTickCount64() - startTick;
+        if (elapsed >= targetMs) {
+            break;
+        }
+        Sleep(50);
+    }
+
+    asio->stop();
+    SetConsoleCtrlHandler(ToneConsoleCtrlHandler, FALSE);
+
+    const long totalCbs = g_live.callbackCount.load();
+    const double peakL = static_cast<double>(g_live.inPeakAbsL.load()) / 2147483648.0;
+    const double peakR = static_cast<double>(g_live.inPeakAbsR.load()) / 2147483648.0;
+    std::printf("[INFO] Done: callbacks=%ld monotonic=%s inputPeak=(L=%.5f, R=%.5f) resetRequests=%ld\n",
+        totalCbs,
+        g_live.monotonicOk.load() ? "YES" : "NO",
+        peakL,
+        peakR,
+        g_live.resetRequests.load());
+
+    asio->disposeBuffers();
+    asio->Release();
+    if (factory) factory->Release();
+    if (hDll) FreeLibrary(hDll);
+    CoUninitialize();
+
+    if (totalCbs == 0) {
+        std::fprintf(stderr, "FAIL: 0 ASIO callbacks received during tone playback\n");
+        return 1;
+    }
+    std::printf("PASS\n");
+    return 0;
+}
+
 static std::wstring DefaultDllNameForArch() {
 #if defined(_M_AMD64) || defined(_WIN64)
     return L"ds_orca_asio64.dll";
@@ -993,17 +1268,23 @@ static std::wstring DefaultDllNameForArch() {
 int wmain(int argc, wchar_t* argv[]) {
     bool unitMode = false;
     bool liveMode = false;
+    bool toneMode = false;
     bool testPanel = true;
     const wchar_t* dllPath = nullptr;
     DWORD holdMs = 0;
     double reqRate = 0.0;
     long reqBuf = 0;
+    double toneSeconds = 5.0;
+    double toneFreqHz = 440.0;
+    double toneAmp = 0.25;
 
     for (int i = 1; i < argc; ++i) {
         if (std::wcscmp(argv[i], L"--unit") == 0) {
             unitMode = true;
         } else if (std::wcscmp(argv[i], L"--live") == 0) {
             liveMode = true;
+        } else if (std::wcscmp(argv[i], L"--tone") == 0) {
+            toneMode = true;
         } else if (std::wcscmp(argv[i], L"--no-panel") == 0) {
             testPanel = false;
         } else if (std::wcscmp(argv[i], L"--dll") == 0 && i + 1 < argc) {
@@ -1014,14 +1295,22 @@ int wmain(int argc, wchar_t* argv[]) {
             reqRate = _wtof(argv[++i]);
         } else if (std::wcscmp(argv[i], L"--buffer") == 0 && i + 1 < argc) {
             reqBuf = _wtol(argv[++i]);
+        } else if (std::wcscmp(argv[i], L"--seconds") == 0 && i + 1 < argc) {
+            toneSeconds = _wtof(argv[++i]);
+        } else if (std::wcscmp(argv[i], L"--freq") == 0 && i + 1 < argc) {
+            toneFreqHz = _wtof(argv[++i]);
+        } else if (std::wcscmp(argv[i], L"--amp") == 0 && i + 1 < argc) {
+            toneAmp = _wtof(argv[++i]);
         } else {
             std::fprintf(stderr, "Unknown argument: %ls\n", argv[i]);
             return 2;
         }
     }
 
-    if (!unitMode && !liveMode) {
-        std::fprintf(stderr, "Usage: asio_host_test [--unit | --live] [--dll <path>] [--hold <ms>] [--rate <hz>] [--buffer <samples>] [--no-panel]\n");
+    if (!unitMode && !liveMode && !toneMode) {
+        std::fprintf(stderr,
+            "Usage: asio_host_test [--unit | --live | --tone] [--dll <path>] [--hold <ms>]\n"
+            "                      [--rate <hz>] [--buffer <samples>] [--seconds <N>] [--freq <hz>] [--amp <0..1>] [--no-panel]\n");
         return 2;
     }
 
@@ -1039,6 +1328,12 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     if (liveMode) {
         int rc = RunLiveTests(dllPath, holdMs, reqRate, reqBuf, testPanel);
+        if (rc != 0) {
+            return rc;
+        }
+    }
+    if (toneMode) {
+        int rc = RunToneTest(dllPath, toneSeconds, reqRate, reqBuf, toneFreqHz, toneAmp);
         if (rc != 0) {
             return rc;
         }
