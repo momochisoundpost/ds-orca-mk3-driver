@@ -144,6 +144,14 @@ static int RunSelfTest()
         failures++;
     }
 
+    // 10. Control-interface disconnect error classification
+    if (!DsOrcaIsCtrlDisconnectError(ERROR_DEVICE_REMOVED) ||
+        !DsOrcaIsCtrlDisconnectError(ERROR_DEVICE_NOT_CONNECTED) ||
+        DsOrcaIsCtrlDisconnectError(ERROR_ACCESS_DENIED)) {
+        wprintf(L"FAIL: DsOrcaIsCtrlDisconnectError must treat ERROR_DEVICE_REMOVED as disconnect\n");
+        failures++;
+    }
+
     if (failures == 0) {
         wprintf(L"PASS: all ds_orca_panel self-tests passed\n");
         return 0;

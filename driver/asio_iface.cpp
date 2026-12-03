@@ -23,13 +23,22 @@ static NTSTATUS DsOrcaAsioCompleteIrp(
     return Status;
 }
 
-static BOOLEAN DsOrcaAsioIsRemovedLocked(
+static BOOLEAN DsOrcaDeviceIsRemovedLocked(
     _In_ const DSORCA_DEVICE_EXT* DevExt
     )
 {
     return (InterlockedCompareExchange((volatile LONG*)&DevExt->UsbEngine.DeviceRemoved, 0, 0) != 0 ||
-            InterlockedCompareExchange((volatile LONG*)&DevExt->Mixer.AsioSlot.SurpriseRemoved, 0, 0) != 0 ||
             !DevExt->UsbInitialized)
+        ? TRUE
+        : FALSE;
+}
+
+static BOOLEAN DsOrcaAsioIsRemovedLocked(
+    _In_ const DSORCA_DEVICE_EXT* DevExt
+    )
+{
+    return (DsOrcaDeviceIsRemovedLocked(DevExt) ||
+            InterlockedCompareExchange((volatile LONG*)&DevExt->Mixer.AsioSlot.SurpriseRemoved, 0, 0) != 0)
         ? TRUE
         : FALSE;
 }
@@ -603,7 +612,7 @@ static NTSTATUS DsOrcaAsioIoctlGetStatus(
     RtlZeroMemory(st, sizeof(*st));
 
     KeAcquireSpinLock(&mixer->Lock, &oldIrql);
-    st->connected = DsOrcaAsioIsRemovedLocked(DevExt) ? 0u : 1u;
+    st->connected = DsOrcaDeviceIsRemovedLocked(DevExt) ? 0u : 1u;
     st->streaming = (asio->Active != 0) ? 1u : 0u;
     st->sample_rate = DevExt->UsbEngine.ActiveSampleRate;
     st->buffer_samples = asio->BufferSamples;
@@ -1039,7 +1048,7 @@ extern "C" NTSTATUS DsOrcaCtrlHandleIoctl(
 
     KeWaitForSingleObject(&asio->Mutex, Executive, KernelMode, FALSE, NULL);
 
-    if (DsOrcaAsioIsRemovedLocked(DevExt)) {
+    if (DsOrcaDeviceIsRemovedLocked(DevExt)) {
         KeReleaseMutex(&asio->Mutex, FALSE);
         return DsOrcaAsioCompleteIrp(Irp, STATUS_DEVICE_REMOVED, 0u);
     }

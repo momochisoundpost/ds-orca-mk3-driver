@@ -202,6 +202,15 @@ void DsOrcaPanelBackend::Disconnect()
     }
 }
 
+bool DsOrcaIsCtrlDisconnectError(DWORD err)
+{
+    return err == ERROR_DEVICE_NOT_CONNECTED ||
+           err == ERROR_DEVICE_REMOVED ||
+           err == ERROR_BAD_COMMAND ||
+           err == ERROR_GEN_FAILURE ||
+           err == ERROR_INVALID_HANDLE;
+}
+
 bool DsOrcaPanelBackend::QuerySnapshot(DsOrcaPanelSnapshot* out)
 {
     if (!out) return false;
@@ -231,8 +240,7 @@ bool DsOrcaPanelBackend::QuerySnapshot(DsOrcaPanelSnapshot* out)
 
     if (!okStatus && !okInfo) {
         DWORD err = GetLastError();
-        if (err == ERROR_DEVICE_NOT_CONNECTED || err == ERROR_BAD_COMMAND ||
-            err == ERROR_GEN_FAILURE || err == ERROR_INVALID_HANDLE) {
+        if (DsOrcaIsCtrlDisconnectError(err)) {
             Disconnect();
         }
         return false;

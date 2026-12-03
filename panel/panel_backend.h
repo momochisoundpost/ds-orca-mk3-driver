@@ -52,6 +52,7 @@ void DsOrcaFormatTrayTooltip(const DsOrcaPanelSnapshot& snap, wchar_t* out, size
 void DsOrcaFormatLatencyText(uint32_t samples, uint32_t sampleRate, wchar_t* out, size_t cch);
 void DsOrcaFormatBcdRevision(uint16_t bcdDevice, wchar_t* out, size_t cch);
 bool DsOrcaParsePanelCli(int argc, wchar_t** argv, DsOrcaPanelCliOptions* out);
+bool DsOrcaIsCtrlDisconnectError(DWORD err);
 
 class DsOrcaPanelBackend {
 public:

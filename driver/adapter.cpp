@@ -490,6 +490,10 @@ static NTSTATUS DsOrcaPowerDispatch(
                 }
             } else {
                 devExt->UsbEngine.ClockConfigured = FALSE;
+                if (devExt->Mixer.AsioSlot.Initialized &&
+                    InterlockedCompareExchange(&devExt->Mixer.AsioSlot.ClientOpen, 0, 0) == 0) {
+                    InterlockedExchange(&devExt->Mixer.AsioSlot.SurpriseRemoved, 0);
+                }
             }
             DsOrcaDevExtRelease(devExt);
         }
