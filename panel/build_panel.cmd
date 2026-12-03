@@ -33,7 +33,7 @@ if /I "%TC_ARCH%"=="x64" (
     set "LINK_MACH=/MACHINE:X86"
 )
 
-set "CFLAGS=/nologo /W4 /WX /O2 /MT /EHsc /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0601 /DNTDDI_VERSION=0x06010000 /I"%REPO_ROOT%\shared" /I"%REPO_ROOT%\panel""
+set "CFLAGS=/nologo /W4 /WX /O2 /MT /EHsc /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0600 /DNTDDI_VERSION=0x06000000 /I"%REPO_ROOT%\shared" /I"%REPO_ROOT%\panel""
 
 rc.exe /nologo /fo "%OBJ_DIR%\panel_ui.res" "%REPO_ROOT%\panel\panel_ui.rc" || goto :arch_fail
 cl.exe %CFLAGS% /c "%REPO_ROOT%\panel\panel_backend.cpp" /Fo"%OBJ_DIR%\panel_backend.obj" || goto :arch_fail
@@ -41,7 +41,7 @@ cl.exe %CFLAGS% /c "%REPO_ROOT%\panel\volume_endpoint.cpp" /Fo"%OBJ_DIR%\volume_
 cl.exe %CFLAGS% /c "%REPO_ROOT%\panel\panel_ui.cpp" /Fo"%OBJ_DIR%\panel_ui.obj" || goto :arch_fail
 cl.exe %CFLAGS% /c "%REPO_ROOT%\panel\ds_orca_panel.cpp" /Fo"%OBJ_DIR%\ds_orca_panel.obj" || goto :arch_fail
 
-link.exe /nologo %LINK_MACH% /SUBSYSTEM:WINDOWS,6.01 /OPT:REF /OPT:ICF /OUT:"%OUT_DIR%\ds_orca_panel.exe" ^
+link.exe /nologo %LINK_MACH% /SUBSYSTEM:WINDOWS,6.00 /OPT:REF /OPT:ICF /OUT:"%OUT_DIR%\ds_orca_panel.exe" ^
     "%OBJ_DIR%\panel_backend.obj" "%OBJ_DIR%\volume_endpoint.obj" "%OBJ_DIR%\panel_ui.obj" "%OBJ_DIR%\ds_orca_panel.obj" "%OBJ_DIR%\panel_ui.res" ^
     kernel32.lib user32.lib gdi32.lib comctl32.lib shell32.lib advapi32.lib ole32.lib setupapi.lib || goto :arch_fail
 

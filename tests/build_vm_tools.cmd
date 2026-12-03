@@ -35,12 +35,12 @@ if /I "%TC_ARCH%"=="x64" (
 
 cl /nologo /MT /O2 /W4 /WX /GS /EHsc /std:c++17 ^
     /DUNICODE /D_UNICODE /DWIN32 /DNDEBUG /D_CONSOLE ^
-    /D_WIN32_WINNT=0x0601 /DNTDDI_VERSION=0x06010000 ^
+    /D_WIN32_WINNT=0x0600 /DNTDDI_VERSION=0x06000000 ^
     /I"%REPO_ROOT%" ^
     /Fo"%OBJ_DIR%\wasapi_player.obj" ^
     /Fe:"%REPO_ROOT%\build\%EXE_NAME%" ^
     "%REPO_ROOT%\tests\wasapi_player.cpp" ^
-    /link %LINK_MACH% /SUBSYSTEM:CONSOLE,6.01 /OPT:REF /OPT:ICF ole32.lib advapi32.lib user32.lib || goto :arch_fail
+    /link %LINK_MACH% /SUBSYSTEM:CONSOLE,6.00 /OPT:REF /OPT:ICF ole32.lib advapi32.lib user32.lib || goto :arch_fail
 
 echo Built %REPO_ROOT%\build\%EXE_NAME%
 endlocal

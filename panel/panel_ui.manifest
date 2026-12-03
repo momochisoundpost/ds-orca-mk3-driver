@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity
-      version="27.0.0.0"
+      version="27.0.0.1"
       processorArchitecture="*"
       name="DolphinSound.DsOrcaMk3.ControlPanel"
       type="win32"/>

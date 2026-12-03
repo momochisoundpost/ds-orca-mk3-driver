@@ -275,6 +275,23 @@ static void ShowTrayContextMenu(DsOrcaAppState* app)
     DestroyMenu(menu);
 }
 
+static void AllowPanelWindowMessage(HWND hwnd, UINT msg)
+{
+    typedef BOOL(WINAPI* PFN_ChangeWindowMessageFilterEx)(HWND, UINT, DWORD, void*);
+    constexpr DWORD kMsgFltAllow = 1u;
+
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    auto pfnEx = user32
+        ? reinterpret_cast<PFN_ChangeWindowMessageFilterEx>(
+              GetProcAddress(user32, "ChangeWindowMessageFilterEx"))
+        : nullptr;
+    if (pfnEx) {
+        pfnEx(hwnd, msg, kMsgFltAllow, nullptr);
+    } else {
+        ChangeWindowMessageFilter(msg, MSGFLT_ADD);
+    }
+}
+
 static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     DsOrcaAppState* app = g_app;
@@ -301,7 +318,7 @@ static LRESULT CALLBACK PanelWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_CREATE:
         app->hwnd = hwnd;
         if (app->wmShowPanel != 0) {
-            ChangeWindowMessageFilterEx(hwnd, app->wmShowPanel, MSGFLT_ALLOW, nullptr);
+            AllowPanelWindowMessage(hwnd, app->wmShowPanel);
         }
         app->ui.CreateControls(hwnd, app->hInst);
         app->volume.Initialize(hwnd);

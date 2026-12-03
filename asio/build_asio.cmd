@@ -38,15 +38,15 @@ if /I "%TC_ARCH%"=="x64" (
     set "LINK_MACH=/MACHINE:X86"
 )
 
-set "CFLAGS=/nologo /MT /O2 /W4 /WX /GS /EHsc /std:c++17 /DUNICODE /D_UNICODE /DWIN32 /DNDEBUG /D_WINDOWS /D_USRDLL /D_WIN32_WINNT=0x0601 /DNTDDI_VERSION=0x06010000 /I"%REPO_ROOT%" /I"%REPO_ROOT%\asio" /c"
-set "TEST_CFLAGS=/nologo /MT /O2 /W4 /WX /GS /EHsc /std:c++17 /DUNICODE /D_UNICODE /DWIN32 /DNDEBUG /D_CONSOLE /D_WIN32_WINNT=0x0601 /DNTDDI_VERSION=0x06010000 /I"%REPO_ROOT%" /I"%REPO_ROOT%\asio" /c"
+set "CFLAGS=/nologo /MT /O2 /W4 /WX /GS /EHsc /std:c++17 /DUNICODE /D_UNICODE /DWIN32 /DNDEBUG /D_WINDOWS /D_USRDLL /D_WIN32_WINNT=0x0600 /DNTDDI_VERSION=0x06000000 /I"%REPO_ROOT%" /I"%REPO_ROOT%\asio" /c"
+set "TEST_CFLAGS=/nologo /MT /O2 /W4 /WX /GS /EHsc /std:c++17 /DUNICODE /D_UNICODE /DWIN32 /DNDEBUG /D_CONSOLE /D_WIN32_WINNT=0x0600 /DNTDDI_VERSION=0x06000000 /I"%REPO_ROOT%" /I"%REPO_ROOT%\asio" /c"
 set "LIBS=ole32.lib user32.lib advapi32.lib setupapi.lib avrt.lib"
 
 rc /nologo /I"%REPO_ROOT%\asio" /fo"%OBJ_DIR%\control_panel.res" "%REPO_ROOT%\asio\control_panel.rc" || goto :arch_fail
 cl %CFLAGS% /Fo"%OBJ_DIR%\ds_orca_asio.obj" "%REPO_ROOT%\asio\ds_orca_asio.cpp" || goto :arch_fail
 cl %CFLAGS% /Fo"%OBJ_DIR%\control_panel.obj" "%REPO_ROOT%\asio\control_panel.cpp" || goto :arch_fail
 
-link /nologo /DLL %LINK_MACH% /SUBSYSTEM:WINDOWS,6.01 /OPT:REF /OPT:ICF ^
+link /nologo /DLL %LINK_MACH% /SUBSYSTEM:WINDOWS,6.00 /OPT:REF /OPT:ICF ^
     /DEF:"%REPO_ROOT%\asio\ds_orca_asio.def" ^
     /OUT:"%OUT_DIR%\%DLL_NAME%" ^
     "%OBJ_DIR%\ds_orca_asio.obj" ^
@@ -55,7 +55,7 @@ link /nologo /DLL %LINK_MACH% /SUBSYSTEM:WINDOWS,6.01 /OPT:REF /OPT:ICF ^
     %LIBS% || goto :arch_fail
 
 cl %TEST_CFLAGS% /Fo"%TEST_OBJ_DIR%\asio_host_test.obj" "%REPO_ROOT%\tests\asio_host_test.cpp" || goto :arch_fail
-link /nologo %LINK_MACH% /SUBSYSTEM:CONSOLE,6.01 /OPT:REF /OPT:ICF ^
+link /nologo %LINK_MACH% /SUBSYSTEM:CONSOLE,6.00 /OPT:REF /OPT:ICF ^
     /OUT:"%REPO_ROOT%\build\%TEST_EXE%" ^
     "%TEST_OBJ_DIR%\asio_host_test.obj" ^
     ole32.lib advapi32.lib setupapi.lib user32.lib || goto :arch_fail
