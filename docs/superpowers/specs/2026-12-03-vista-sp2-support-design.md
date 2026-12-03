@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-03  
 **Size:** Small change  
-**Status:** Draft (awaiting approval)
+**Status:** Approved
 
 ---
 
