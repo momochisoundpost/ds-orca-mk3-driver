@@ -46,7 +46,7 @@ extern "C" {
 #define DSORCA_CTRL_REF_STRING        L"ctrl"
 #define DSORCA_CTRL_DEVICE_SUFFIX     L"\\ctrl"
 
-#define DSORCA_DRIVER_VERSION_PACKED  0x1B000000u /* 27.0.0.0 */
+#define DSORCA_DRIVER_VERSION_PACKED  0x1B000001u /* 27.0.0.1 */
 
 #define DSORCA_MAX_SAMPLE_RATES       8u
 #define DSORCA_NUM_IN_CHANNELS        2u
@@ -137,7 +137,7 @@ typedef struct _DSORCA_DEVICE_INFO {
     uint16_t product_id;            /* 0x0270 */
     uint16_t bcd_device;            /* 0x0104 -> v1.04 */
     uint16_t usb_speed_high;        /* 1 = High-Speed */
-    uint32_t driver_version_packed; /* e.g. 0x1B000000 -> 27.0.0.0 */
+    uint32_t driver_version_packed; /* e.g. 0x1B000001 -> 27.0.0.1 */
     uint32_t safe_mode_enabled;     /* 0 or 1 */
     uint32_t asio_client_open;      /* 0 or 1 */
     uint32_t asio_streaming;        /* 0 or 1 */

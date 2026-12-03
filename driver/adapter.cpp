@@ -175,99 +175,6 @@ static PDSORCA_DEVICE_EXT DsOrcaLookupAndRefDeviceExt(
     return found;
 }
 
-class CDsOrcaPowerManagement : public IAdapterPowerManagement
-{
-private:
-    volatile LONG      m_RefCount;
-    PDSORCA_DEVICE_EXT m_DevExt;
-
-public:
-    explicit CDsOrcaPowerManagement(_In_ PDSORCA_DEVICE_EXT DevExt)
-        : m_RefCount(1)
-        , m_DevExt(DevExt)
-    {
-        DsOrcaDevExtAddRef(m_DevExt);
-    }
-
-    virtual ~CDsOrcaPowerManagement()
-    {
-        if (m_DevExt != NULL) {
-            DsOrcaDevExtRelease(m_DevExt);
-            m_DevExt = NULL;
-        }
-    }
-
-    STDMETHODIMP_(NTSTATUS) QueryInterface(
-        _In_ REFIID InterfaceId,
-        _COM_Outptr_ PVOID* Interface
-        )
-    {
-        if (Interface == NULL) {
-            return STATUS_INVALID_PARAMETER;
-        }
-        *Interface = NULL;
-
-        if (IsEqualGUIDAligned(InterfaceId, IID_IUnknown) ||
-            IsEqualGUIDAligned(InterfaceId, IID_IAdapterPowerManagement)) {
-            *Interface = static_cast<PADAPTERPOWERMANAGEMENT>(this);
-            AddRef();
-            return STATUS_SUCCESS;
-        }
-        return STATUS_NOINTERFACE;
-    }
-
-    STDMETHODIMP_(ULONG) AddRef()
-    {
-        return (ULONG)InterlockedIncrement(&m_RefCount);
-    }
-
-    STDMETHODIMP_(ULONG) Release()
-    {
-        LONG ref = InterlockedDecrement(&m_RefCount);
-        if (ref == 0) {
-            delete this;
-            return 0u;
-        }
-        return (ULONG)ref;
-    }
-
-    IMP_IAdapterPowerManagement;
-};
-
-STDMETHODIMP_(void) CDsOrcaPowerManagement::PowerChangeState(
-    _In_ POWER_STATE NewState
-    )
-{
-    if (m_DevExt == NULL) {
-        return;
-    }
-
-    if (NewState.DeviceState != PowerDeviceD0) {
-        DsOrcaAsioNotifySurpriseRemoval(m_DevExt);
-        if (KeGetCurrentIrql() == PASSIVE_LEVEL) {
-            DsOrcaUsbStopAndDrain(&m_DevExt->UsbEngine);
-        }
-    } else {
-        m_DevExt->UsbEngine.ClockConfigured = FALSE;
-    }
-}
-
-STDMETHODIMP_(NTSTATUS) CDsOrcaPowerManagement::QueryPowerChangeState(
-    _In_ POWER_STATE NewStateQuery
-    )
-{
-    UNREFERENCED_PARAMETER(NewStateQuery);
-    return STATUS_SUCCESS;
-}
-
-STDMETHODIMP_(NTSTATUS) CDsOrcaPowerManagement::QueryDeviceCapabilities(
-    _Inout_updates_bytes_(sizeof(DEVICE_CAPABILITIES)) PDEVICE_CAPABILITIES PowerDeviceCaps
-    )
-{
-    UNREFERENCED_PARAMETER(PowerDeviceCaps);
-    return STATUS_SUCCESS;
-}
-
 static BOOLEAN DsOrcaIsAsioCreatePath(
     _In_opt_ PCUNICODE_STRING FileName
     )
@@ -552,7 +459,6 @@ static NTSTATUS DsOrcaPnpDispatch(
         DsOrcaAsioNotifySurpriseRemoval(devExt);
         DsOrcaUsbStopAndDrain(&devExt->UsbEngine);
         DsOrcaDisableAsioInterface(devExt);
-        (VOID)PcUnregisterAdapterPowerManagement(DeviceObject);
         DsOrcaUnregisterDeviceExt(DeviceObject);
 
         status = g_PortClsPnp(DeviceObject, Irp);
@@ -574,13 +480,14 @@ static NTSTATUS DsOrcaPowerDispatch(
     PIO_STACK_LOCATION irpSp = IoGetCurrentIrpStackLocation(Irp);
 
     if (irpSp->MinorFunction == IRP_MN_SET_POWER &&
-        irpSp->Parameters.Power.Type == DevicePowerState &&
-        KeGetCurrentIrql() == PASSIVE_LEVEL) {
+        irpSp->Parameters.Power.Type == DevicePowerState) {
         PDSORCA_DEVICE_EXT devExt = DsOrcaLookupAndRefDeviceExt(DeviceObject);
         if (devExt != NULL) {
             if (irpSp->Parameters.Power.State.DeviceState != PowerDeviceD0) {
                 DsOrcaAsioNotifySurpriseRemoval(devExt);
-                DsOrcaUsbStopAndDrain(&devExt->UsbEngine);
+                if (KeGetCurrentIrql() == PASSIVE_LEVEL) {
+                    DsOrcaUsbStopAndDrain(&devExt->UsbEngine);
+                }
             } else {
                 devExt->UsbEngine.ClockConfigured = FALSE;
             }
@@ -761,7 +668,6 @@ extern "C" NTSTATUS DsOrcaAddDevice(
     PDEVICE_OBJECT lowerTop;
     PDEVICE_OBJECT fdo;
     PDSORCA_DEVICE_EXT devExt;
-    CDsOrcaPowerManagement* pwrMgmt;
     NTSTATUS status;
 
     if (DriverObject == NULL || PhysicalDeviceObject == NULL) {
@@ -811,12 +717,6 @@ extern "C" NTSTATUS DsOrcaAddDevice(
     if (!NT_SUCCESS(status)) {
         DsOrcaDevExtRelease(devExt);
         return status;
-    }
-
-    pwrMgmt = new (NonPagedPool, DSORCA_POOL_TAG) CDsOrcaPowerManagement(devExt);
-    if (pwrMgmt != NULL) {
-        (VOID)PcRegisterAdapterPowerManagement(static_cast<PUNKNOWN>(pwrMgmt), fdo);
-        pwrMgmt->Release();
     }
 
     return STATUS_SUCCESS;

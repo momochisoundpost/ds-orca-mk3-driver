@@ -356,7 +356,6 @@ typedef struct _DSORCA_DEVICE_EXT {
     PDEVICE_OBJECT        Pdo;
     PDEVICE_OBJECT        LowerDo;
     PDEVICE_OBJECT        LowerDoRef;
-    PVOID                 AdapterPowerMgmt;
     UNICODE_STRING        AsioInterfaceSymLink;
     BOOLEAN               AsioInterfaceEnabled;
     UNICODE_STRING        CtrlInterfaceSymLink;
