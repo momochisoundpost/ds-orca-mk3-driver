@@ -132,7 +132,7 @@ Automated builds and unit tests **do not** prove real-time USB audio correctness
 
 - **Unpatched Windows 7 RTM (Build 7600) / SP1 (x64 & x86):** Verify `install.bat`, Device Manager (`MI_00 -> ds_orca_uac2`, no Code 52), WASAPI + ASIO (`44.1–192 kHz`), panel launch/volume/Safe Mode, and USB 2.0 EHCI vs. third-party USB 3.0 xHCI behavior.
 - **Real USB hardware listening:** Check for clicks, pops, glitches, distortion, channel swaps, or clock drift across `44.1`–`192 kHz`.
-- **DAW session testing:** Verify in real DAWs (e.g., **Pro Tools 12.5** on Windows 8.1 x64, **Nuendo 14** on Windows 10/11 x64, **FL Studio**, **REAPER**, **Ableton Live**, **Adobe Audition**) including buffer-size changes (`64`–`2048`) and `IASIO::controlPanel()`.
+- **DAW session testing:** Verify in real DAWs (e.g., **Pro Tools 10** & **ACID Pro 7** on Windows 7 x86, **Pro Tools 12.5** on Windows 8.1 x64, **Nuendo 14** on Windows 10/11 x64, **FL Studio**, **REAPER**, **Ableton Live**, **Adobe Audition**) including buffer-size changes (`64`–`2048`) and `IASIO::controlPanel()`.
 - **Hot-unplug / surprise removal & sleep/resume:** Unplug and replug mid-stream while both a DAW and `ds_orca_panel.exe` are open.
 - **Multi-client mismatched sample rates:** Play browser/WASAPI audio concurrently with an active ASIO session at a different sample rate (e.g., `48 kHz` WASAPI + `44.1 kHz` / `96 kHz` ASIO) to stress the kernel integer SRC + drift FIFO.
 - **Ryzen / hybrid CPU Safe Mode stress:** Toggle Safe Mode (`6` vs. `8` URBs) under low-buffer load.
