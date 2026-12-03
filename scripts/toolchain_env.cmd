@@ -41,9 +41,23 @@ if not defined TOOLCHAIN_ROOT (
 )
 
 set "SDK_VER=10.0.26100.0"
-set "VC_VER=14.44.35207"
 set "KITS_ROOT=%TOOLCHAIN_ROOT%\kits"
-set "VS_ROOT=%TOOLCHAIN_ROOT%\vs"
+if defined DSORCA_VS_ROOT (
+    set "VS_ROOT=%DSORCA_VS_ROOT%"
+) else (
+    set "VS_ROOT=%TOOLCHAIN_ROOT%\vs"
+)
+set "VC_VER=14.44.35207"
+if not exist "%VS_ROOT%\VC\Tools\MSVC\%VC_VER%\bin\Hostx64" (
+    set "VC_VER="
+    for /f "delims=" %%V in ('dir /b /ad /o-n "%VS_ROOT%\VC\Tools\MSVC" 2^>nul') do (
+        if not defined VC_VER set "VC_VER=%%V"
+    )
+)
+if not defined VC_VER (
+    echo ERROR: Could not locate MSVC toolset under "%VS_ROOT%\VC\Tools\MSVC". 1>&2
+    exit /b 1
+)
 set "VC_ROOT=%VS_ROOT%\VC\Tools\MSVC\%VC_VER%"
 
 if "%DSORCA_KM%"=="1" (

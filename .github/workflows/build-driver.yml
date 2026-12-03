@@ -1,0 +1,114 @@
+name: Build & Package Driver
+
+on:
+  push:
+    branches:
+      - main
+      - vista-sp2-support
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - vista-sp2-support
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-driver:
+    name: Build, Audit & Dual-Sign (x64 + x86)
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache WDK & SDK kits (26100.6584 + 22621 km\x86)
+        id: kits-cache
+        uses: actions/cache@v4
+        with:
+          path: .tools/toolchain/kits
+          key: dsorca-kits-26100.6584-22621x86-v1
+
+      - name: Fetch WDK & SDK kits (on cache miss)
+        if: steps.kits-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: python scripts/fetch_ci_kits.py --root .tools/toolchain --downloads .tools/downloads
+
+      - name: Locate Visual Studio 2022 MSVC toolset
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio MSVC x86/x64 toolset not found." }
+          Write-Host "Using VS root: $vsPath"
+          "DSORCA_VS_ROOT=$vsPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Run full build, unit/self-tests, Vista 6.0 PE audits & dual-signing
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts\build_dist.ps1
+          python tools/uac2_probe.py --self-test
+
+      - name: Package offline ZIP bundle
+        id: pkg
+        shell: pwsh
+        run: |
+          $inf = Get-Content -Raw pkg\ds_orca_uac2.inf
+          if ($inf -match 'DriverVer\s*=\s*[^,]+,\s*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)') {
+              $ver = $Matches[1]
+          } else {
+              $ver = "dev"
+          }
+          $zipName = "ds-orca-mk3-driver-v$ver-win32-win64.zip"
+          $latestName = "ds-orca-mk3-driver-vista-beta-win32-win64.zip"
+          New-Item -ItemType Directory -Path release_out -Force | Out-Null
+          Compress-Archive -Path "dist\ds-orca-mk3-driver\*" -DestinationPath "release_out\$zipName" -Force
+          Copy-Item "release_out\$zipName" "release_out\$latestName" -Force
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "latest_name=$latestName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Get-ChildItem release_out
+
+      - name: Upload driver bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ds-orca-mk3-driver-v${{ steps.pkg.outputs.version }}-win32-win64
+          path: release_out/${{ steps.pkg.outputs.zip_name }}
+          retention-days: 90
+
+      - name: Publish rolling Vista SP2 Beta pre-release (vista-sp2-support branch)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/vista-sp2-support'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: vista-sp2-beta
+          name: "v${{ steps.pkg.outputs.version }} Beta — Windows Vista SP2 / 7 / 8.1 / 10 / 11 (x64 & x86)"
+          prerelease: true
+          make_latest: false
+          body: |
+            Automated CI build from branch `vista-sp2-support` (commit `${{ github.sha }}`).
+
+            ### Highlights
+            - **Experimental Windows Vista SP2 (x64 & x86)** support alongside **Windows 7 (RTM / SP1), 8.1, 10 (x86 & x64), and 11**.
+            - All kernel & user-mode binaries audited to Windows Vista `6.0` PE ceiling with dual SHA-1 + SHA-256 Authenticode signatures and `Vista_X86,Vista_X64` catalog targets.
+            - Includes sleep/resume control-panel reconnect fix.
+
+            ### Quick Install (Offline)
+            1. *(64-bit Windows)* Enable Test-Signing once in an elevated Command Prompt and reboot:
+               ```cmd
+               bcdedit /set testsigning on
+               shutdown /r /t 0
+               ```
+            2. Extract the ZIP to a local folder, plug in your DS-ORCA MK3, and run `install.bat` as Administrator.
+
+            *(Both ZIP files below are identical; `ds-orca-mk3-driver-vista-beta-win32-win64.zip` is a stable direct-download link for the README.)*
+          files: |
+            release_out/${{ steps.pkg.outputs.zip_name }}
+            release_out/${{ steps.pkg.outputs.latest_name }}
