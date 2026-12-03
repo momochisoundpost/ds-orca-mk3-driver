@@ -3,18 +3,18 @@
     Builds, audits, packages, and dual-signs (SHA-1 + SHA-256) the DS-ORCA MK3 offline driver bundle.
 
 .DESCRIPTION
-    End-to-end airgap-friendly distribution pipeline for Windows 7 / 8.1 / 10 / 11 (x64 & x86):
+    End-to-end airgap-friendly distribution pipeline for Windows Vista SP2 / 7 / 8.1 / 10 / 11 (x64 & x86):
       1. Builds dual-arch kernel drivers (x64 & x86 WDM), dual-arch ASIO DLLs + test hosts,
          dual-arch tray control panels, dual-arch wasapi_player tools, and test_core64/32.exe.
       2. Runs test_core64/32, asio_host_test64/32 --unit, wasapi_player64/32 --self-test,
          and x64/Win32 ds_orca_panel --self-test.
-      3. Runs check_win81_imports.py --self-test, kernel 6.1 audits on both x64 and x86 .sys,
+      3. Runs check_win81_imports.py --self-test, kernel 6.0 audits on both x64 and x86 .sys,
          and --usermode audits on both ASIO DLLs and both control panel EXEs.
       4. Generates/reuses build\cert\ds_orca_test_root_sha1.{pfx,cer} and
          build\cert\ds_orca_test_root.{pfx,cer} without touching LocalMachine\Root.
       5. Stages the 12-file dist\ds-orca-mk3-driver\ layout (with x64\ and x86\ subfolders),
          dual-signs all 6 PEs (Pass 1 SHA-1, Pass 2 /as SHA-256), runs InfVerif & Inf2Cat
-         (/os:7_X86,7_X64,6_3_X86,6_3_X64,10_X86,10_X64), dual-signs .cat, and verifies all
+         (/os:Vista_X86,Vista_X64,7_X86,7_X64,6_3_X86,6_3_X64,10_X86,10_X64), dual-signs .cat, and verifies all
          dual signatures and exact 12 deliverables offline.
 #>
 
@@ -351,22 +351,22 @@ try {
     Invoke-CheckedExe -ExePath $panelExe64 -Arguments @('--self-test') -Description 'Run x64 ds_orca_panel --self-test'
     Invoke-CheckedExe -ExePath $panelExe32 -Arguments @('--self-test') -Description 'Run x86 ds_orca_panel --self-test'
 
-    # 4. Static Windows 7+ (6.1) PE import & subsystem audit (kernel + usermode)
+    # 4. Static Windows Vista+ (6.0) PE import & subsystem audit (kernel + usermode)
     $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
     if (-not $pythonCmd) { throw "python executable not found on PATH." }
     $auditScript = Join-Path $RepoRoot 'tools\check_win81_imports.py'
 
     Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--self-test') -Description 'Run check_win81_imports.py --self-test'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--verbose', $sysPath64) -Description 'Static Win7+ x64 kernel PE import audit (ds_orca_uac2.sys)'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--verbose', $sysPath32) -Description 'Static Win7+ x86 kernel PE import audit (ds_orca_uac2.sys)'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $asioDll64) -Description 'Static Win7+ usermode PE audit (ds_orca_asio64.dll)'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $asioDll32) -Description 'Static Win7+ usermode PE audit (ds_orca_asio32.dll)'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $panelExe64) -Description 'Static Win7+ usermode PE audit (x64 ds_orca_panel.exe)'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $panelExe32) -Description 'Static Win7+ usermode PE audit (x86 ds_orca_panel.exe)'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\wasapi_player64.exe')) -Description 'Static Win7+ usermode PE audit (wasapi_player64.exe)'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\wasapi_player32.exe')) -Description 'Static Win7+ usermode PE audit (wasapi_player32.exe)'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\asio_host_test64.exe')) -Description 'Static Win7+ usermode PE audit (asio_host_test64.exe)'
-    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\asio_host_test32.exe')) -Description 'Static Win7+ usermode PE audit (asio_host_test32.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--verbose', $sysPath64) -Description 'Static Vista+ x64 kernel PE import audit (ds_orca_uac2.sys)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--verbose', $sysPath32) -Description 'Static Vista+ x86 kernel PE import audit (ds_orca_uac2.sys)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $asioDll64) -Description 'Static Vista+ usermode PE audit (ds_orca_asio64.dll)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $asioDll32) -Description 'Static Vista+ usermode PE audit (ds_orca_asio32.dll)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $panelExe64) -Description 'Static Vista+ usermode PE audit (x64 ds_orca_panel.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', $panelExe32) -Description 'Static Vista+ usermode PE audit (x86 ds_orca_panel.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\wasapi_player64.exe')) -Description 'Static Vista+ usermode PE audit (wasapi_player64.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\wasapi_player32.exe')) -Description 'Static Vista+ usermode PE audit (wasapi_player32.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\asio_host_test64.exe')) -Description 'Static Vista+ usermode PE audit (asio_host_test64.exe)'
+    Invoke-CheckedExe -ExePath $pythonCmd.Source -Arguments @($auditScript, '--usermode', (Join-Path $RepoRoot 'build\asio_host_test32.exe')) -Description 'Static Vista+ usermode PE audit (asio_host_test32.exe)'
 
     # 5. Ensure dual project test signing certificates in build\cert (clean host stores untouched)
     $certFiles = Ensure-TestCertificates -CertDir (Join-Path $RepoRoot 'build\cert')
@@ -427,8 +427,8 @@ try {
         Write-Host "==> InfVerif.exe not found; skipping InfVerif" -ForegroundColor Yellow
     }
 
-    # 9. Generate cross-OS catalog for Windows 7, 8.1, and 10/11 (x86 & x64)
-    $osTarget = '7_X86,7_X64,6_3_X86,6_3_X64,10_X86,10_X64'
+    # 9. Generate cross-OS catalog for Windows Vista, 7, 8.1, and 10/11 (x86 & x64)
+    $osTarget = 'Vista_X86,Vista_X64,7_X86,7_X64,6_3_X86,6_3_X64,10_X86,10_X64'
     Invoke-CheckedExe -ExePath $Inf2Cat -Arguments @("/driver:$distDir", "/os:$osTarget") -Description "Generate catalog via Inf2Cat (/os:$osTarget)"
     if (-not (Test-Path $distCat)) {
         throw "Inf2Cat did not produce expected catalog: $distCat"

@@ -86,7 +86,7 @@ for /f "tokens=1,2*" %%A in ('"%BCDEDIT_EXE%" /enum {current} 2^>nul ^| findstr 
 if "%TS_ENABLED%"=="0" (
     if "%IS_X64%"=="1" (
         echo [WARN] Test Signing mode is NOT enabled ^(bcdedit testsigning != Yes^).
-        echo [WARN] 64-bit Windows 7/8.1/10/11 will not load test-signed ds_orca_uac2.sys until enabled:
+        echo [WARN] 64-bit Windows Vista/7/8.1/10/11 will not load test-signed ds_orca_uac2.sys until enabled:
         echo [WARN]   bcdedit /set testsigning on
         echo [WARN]   shutdown /r /t 0
     ) else (
@@ -113,7 +113,7 @@ for %%C in ("ds_orca_test_root_sha1.cer" "ds_orca_test_root.cer") do (
     )
 )
 
-rem 4. Install PnP driver package using Windows 7+ compatible pnputil flags
+rem 4. Install PnP driver package using Windows Vista+ compatible pnputil flags
 echo Installing WDM UAC2 driver package via pnputil -i -a...
 "%PNPUTIL_EXE%" -i -a "%PKG_DIR%\ds_orca_uac2.inf"
 set "PNP_RC=%ERRORLEVEL%"
