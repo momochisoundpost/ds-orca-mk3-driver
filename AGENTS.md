@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Canonical maintenance and verification guide for AI coding agents working on `ds-orca-mk3-driver` (`v27.0.0.0`, CalVer year-based versioning with beta builds incremented in the 4th segment).
+Canonical maintenance and verification guide for AI coding agents working on `ds-orca-mk3-driver` (`v27.1.0.0`, CalVer year-based versioning with beta builds incremented in the 4th segment).
 
 ---
 
 ## 1. Project Overview & Verified Hardware Baseline
 
-`ds-orca-mk3-driver` is a native Windows kernel-mode USB Audio Class 2.0 (UAC 2.0) driver stack, dual-architecture ASIO 2.3 COM server, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`v27.0.0.0`).
+`ds-orca-mk3-driver` is a native Windows kernel-mode USB Audio Class 2.0 (UAC 2.0) driver stack, dual-architecture ASIO 2.3 COM server, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`v27.1.0.0`).
 
 Verified live hardware profile (`docs/hardware-recon.md`):
 
@@ -16,7 +16,7 @@ Verified live hardware profile (`docs/hardware-recon.md`):
   - Playback (`IF 1`, `EP 0x03`): **Synchronous Isoch OUT** (`bmAttributes = 0x0D`, no feedback endpoint), Alt 1 16-bit (`wMaxPacketSize = 104`), Alt 2 24-bit packed (`wMaxPacketSize = 156`), up to 192 kHz.
   - Capture (`IF 2`, `EP 0x81`): **Asynchronous Isoch IN** (`bmAttributes = 0x05`), Alt 1 16-bit (`wMaxPacketSize = 104`), Alt 2 24-bit packed (`wMaxPacketSize = 156`), up to 192 kHz.
 - **UAC 2.0 Topology Entities:** Clock Sources `CS 0x0D` (Playback) & `CS 0x0F` (Capture); Terminals `IT 0x01`/`0x03`, `OT 0x05`/`0x07`; `MIXER 0x12`; Feature Units `FU 0x09` (Playback), `FU 0x0B` (Capture), `FU 0x11` (Monitor).
-- **Target OS:** Windows 7 (RTM Build 7600 / SP1), Windows 8.1, Windows 10, and Windows 11 (x64 & x86).
+- **Target OS:** Windows Vista SP2, Windows 7 (RTM Build 7600 / SP1), Windows 8.1, Windows 10, and Windows 11 (x64 & x86).
 
 ---
 
@@ -29,9 +29,9 @@ Verified live hardware profile (`docs/hardware-recon.md`):
 | `driver/` | `adapter.cpp`, `asio_iface.cpp`, `wavert.cpp`, `topology.cpp`, `usb_uac2.c`, `usb_isoch.c`, `driver.h`, `build_driver.cmd`, `ds_orca_uac2.vcxproj` | Pure WDM + PortCls WaveRT dual-arch kernel driver (`x64` & `x86` `ds_orca_uac2.sys`) with unified isochronous URB ring (`6`/`8` URBs), WDM+ASIO mixer, and `\asio` + `\ctrl` interfaces. |
 | `asio/` | `ds_orca_asio.cpp`, `ds_orca_asio.def`, `iasio_clean.h`, `control_panel.cpp/.h/.rc`, `resource.h`, `build_asio.cmd`, `ds_orca_asio.vcxproj` | Dual-arch (x64 & x86) ASIO 2.3 COM DLLs (`ds_orca_asio64.dll`, `ds_orca_asio32.dll`, CLSID `{4D9C2E81-5B74-4A12-9F3C-8E2D1A60B472}`) and embedded modal fallback dialog. |
 | `panel/` | `ds_orca_panel.cpp`, `panel_backend.cpp/.h`, `panel_ui.cpp/.h/.rc/.manifest`, `volume_endpoint.cpp/.h`, `resource.h`, `build_panel.cmd` | Native Win32 5-tab system-tray control panel (`x64` & `x86` `ds_orca_panel.exe`) using non-exclusive `\ctrl` telemetry/Safe Mode and Core Audio endpoint volume sync. |
-| `pkg/` | `ds_orca_uac2.inf`, `install.bat`, `uninstall.bat` | Multi-arch PnP INF (`DriverVer = 12/02/2026,27.0.0.0`, `NTx86,NTamd64`) and elevated offline arch-aware Windows 7+ install/uninstall scripts. |
-| `scripts/` | `build_dist.ps1`, `toolchain_env.cmd` | MSVC/WDK toolchain environment setup (`x64`/`x86`/`km`/`km_x64`/`km_x86`) and end-to-end build, test, Win7 PE32/PE32+ audit, `InfVerif`/`Inf2Cat`, and offline dual-cert SHA-1 + SHA-256 test-signing pipeline. |
-| `tools/` | `uac2_probe.py`, `check_win81_imports.py` | Live USB/UAC 2.0 descriptor, KS, WASAPI, and WinUSB probe (`--self-test`, `--list`, `--vid`, `--pid`, `--check-compat`, `--report`) and static Windows 7 (`6.1`) PE32/PE32+ kernel & `--usermode` PE validator. |
+| `pkg/` | `ds_orca_uac2.inf`, `install.bat`, `uninstall.bat` | Multi-arch PnP INF (`DriverVer = 12/04/2026,27.1.0.0`, `NTx86,NTamd64`) and elevated offline arch-aware Windows Vista+ install/uninstall scripts. |
+| `scripts/` | `build_dist.ps1`, `toolchain_env.cmd`, `fetch_ci_kits.py` | MSVC/WDK toolchain environment setup (`x64`/`x86`/`km`/`km_x64`/`km_x86`), CI WDK kit fetcher, and end-to-end build, test, Vista `6.0` PE32/PE32+ audit, `InfVerif`/`Inf2Cat`, and offline dual-cert SHA-1 + SHA-256 test-signing pipeline. |
+| `tools/` | `uac2_probe.py`, `check_win81_imports.py` | Local Windows UAC 2.0 descriptor/KS/WASAPI probe (`--self-test`, `--list`, `--vid`, `--pid`, `--check-compat`, `--report`; full standalone cross-platform profiler spun off to [`momochisoundpost/usb-audio-probe`](https://github.com/momochisoundpost/usb-audio-probe)) and static Windows Vista (`6.0`) PE32/PE32+ kernel & `--usermode` PE validator. |
 | `tests/` | `test_core.c`, `asio_host_test.cpp`, `wasapi_player.cpp`, `build_vm_tools.cmd`, `vm_verify.ps1` | Core C11 unit tests (`test_core64`/`32`), x64/x86 ASIO compliance host (`asio_host_test64`/`32`), WASAPI players (`wasapi_player64`/`32`), and PowerShell 2.0+ Windows 7–11 (x64/x86) VM verification harness. |
 | `docs/` | `hardware-recon.md`, `verification-report.md`, `PORTING_PROMPT.md` | Hardware descriptor recon report, VM verification report, and gated AI hardware-porting prompt. |
 
@@ -60,8 +60,8 @@ This script executes the full offline pipeline:
    - `build\asio_host_test32.exe --unit --dll build\Win32\Release\ds_orca_asio32.dll`
    - `build\wasapi_player64.exe --self-test` and `build\wasapi_player32.exe --self-test`
    - `build\x64\Release\ds_orca_panel.exe --self-test` and `build\Win32\Release\ds_orca_panel.exe --self-test`
-3. Runs `python tools\check_win81_imports.py --self-test`, audits both `build\x64\Release\ds_orca_uac2.sys` and `build\Win32\Release\ds_orca_uac2.sys` (`--verbose`, `<= 6.1`), and audits all 8 user-mode DLLs/EXEs (`--usermode`, `<= 6.1`).
-4. Generates/reuses `build\cert\ds_orca_test_root_sha1.{pfx,cer}` (SHA-1) and `build\cert\ds_orca_test_root.{pfx,cer}` (SHA-256) without modifying `LocalMachine\Root`, dual-signs all 6 staged PE binaries (SHA-1 primary + SHA-256 appended), runs `InfVerif` + `Inf2Cat` (`/os:7_X86,7_X64,6_3_X86,6_3_X64,10_X86,10_X64`), dual-signs `ds_orca_uac2.cat`, verifies all PE dual signatures + `.cat` primary/nested `SignedCms` + catalog membership offline, and outputs the 12-file bundle in `dist\ds-orca-mk3-driver\` (with `x64\` and `x86\` subfolders).
+3. Runs `python tools\check_win81_imports.py --self-test`, audits both `build\x64\Release\ds_orca_uac2.sys` and `build\Win32\Release\ds_orca_uac2.sys` (`--verbose`, `<= 6.0`), and audits all 8 user-mode DLLs/EXEs (`--usermode`, `<= 6.0`).
+4. Generates/reuses `build\cert\ds_orca_test_root_sha1.{pfx,cer}` (SHA-1) and `build\cert\ds_orca_test_root.{pfx,cer}` (SHA-256) without modifying `LocalMachine\Root`, dual-signs all 6 staged PE binaries (SHA-1 primary + SHA-256 appended), runs `InfVerif` + `Inf2Cat` (`/os:Vista_X86,Vista_X64,7_X86,7_X64,6_3_X86,6_3_X64,10_X86,10_X64`), dual-signs `ds_orca_uac2.cat`, verifies all PE dual signatures + `.cat` primary/nested `SignedCms` + catalog membership offline, and outputs the 12-file bundle in `dist\ds-orca-mk3-driver\` (with `x64\` and `x86\` subfolders).
 
 ### Standalone Probe, Audit & VM Commands
 
@@ -97,10 +97,10 @@ This script executes the full offline pipeline:
 
 ## 4. Hard Architecture & ABI Invariants (Do Not Violate)
 
-1. **Pure WDM + PortCls WaveRT for Windows 7+ (`driver/`):**
-   - Both `x64` and `x86` `ds_orca_uac2.sys` compile against `NTDDI_WIN7` (`NTDDI_VERSION=0x06010000`, `_WIN32_WINNT=0x0601`, `/SUBSYSTEM:NATIVE,6.01`, `/DPOOL_NX_OPTIN=1`) and link only `ntoskrnl.lib`, `hal.lib`, `portcls.lib`, `usbd.lib`, and `BufferOverflowK.lib` (plus `libcntpr.lib` on x86 if required by 64-bit integer helpers).
-   - **Never hardcode `NonPagedPoolNx`, `MdlMappingNoExecute`, or `BufferOverflowFastFailK.lib`:** Always use `NonPagedPool` and `ExDefaultMdlProtection` with `ExInitializeDriverRuntime(DrvRtPoolNxOptIn)` in `DriverEntry` so Windows 8.1/10/11 retain NX pool/MDL hardening while Windows 7 falls back safely.
-   - **Zero KMDF (`Wdf*`) dependency**, **no Windows 8+/10+ kernel imports** (such as `ExAllocatePool2`, `ExAllocatePoolWithTagPriority`, `PoFx*`, `IoGetActivityIdIrp`, `KeQueryUnbiasedInterruptTimePrecise`, or `USBD_CreateHandle`), and **no `IoIs32bitProcess` import on x86** (use `DsOrcaIs32BitClient`). `tools/check_win81_imports.py` must pass on both x64 and x86 `.sys` after every kernel change.
+1. **Pure WDM + PortCls WaveRT for Windows Vista SP2+ (`driver/`):**
+   - Both `x64` and `x86` `ds_orca_uac2.sys` compile against `NTDDI_VISTA` (`NTDDI_VERSION=0x06000000`, `_WIN32_WINNT=0x0600`, `/SUBSYSTEM:NATIVE,6.00`, `/DPOOL_NX_OPTIN=1`) and link only `ntoskrnl.lib`, `hal.lib`, `portcls.lib`, `usbd.lib`, and `BufferOverflowK.lib`.
+   - **Never hardcode `NonPagedPoolNx`, `MdlMappingNoExecute`, or `BufferOverflowFastFailK.lib`:** Always use `NonPagedPool` and `ExDefaultMdlProtection` with `ExInitializeDriverRuntime(DrvRtPoolNxOptIn)` in `DriverEntry` so Windows 8.1/10/11 retain NX pool/MDL hardening while Windows Vista SP2 / 7 fall back safely.
+   - **Zero KMDF (`Wdf*`) dependency**, **no Windows 7+/8+/10+ kernel imports** (such as `PcUnregisterAdapterPowerManagement`, `KeQueryUnbiasedInterruptTime`, `ExAllocatePool2`, `ExAllocatePoolWithTagPriority`, `PoFx*`, `IoGetActivityIdIrp`, `KeQueryUnbiasedInterruptTimePrecise`, or `USBD_CreateHandle`), **no `IoIs32bitProcess` import on x86** (use `DsOrcaIs32BitClient`), and **no static `ChangeWindowMessageFilterEx` import in user-mode** (resolve dynamically with Vista `ChangeWindowMessageFilter` fallback). `tools/check_win81_imports.py` must pass (`<= 6.0`) on both x64 and x86 `.sys` and all `--usermode` binaries after every change.
 2. **Pure C11 Integer-Only `core/`:**
    - `core/uac2_desc.c`, `core/cadence.c`, `core/pcm24.c`, and `core/mixer_src.c` compile as pure C11 (`/TC /std:c11`), use integer/fixed-point arithmetic only (no floating point in kernel), and include no Windows headers (`_KERNEL_MODE` selects kernel integer typedefs) so they compile identically in `ds_orca_uac2.sys` (x64 & x86) and `test_core64/32.exe`.
 3. **WOW64-Safe Shared Kernel/User ABI (`shared/dsorca_ioctl.h`):**
@@ -130,14 +130,14 @@ Before handing off any code or packaging change, agents must run and report:
 
 Automated builds and unit tests **do not** prove real-time USB audio correctness. Agents must stop, summarize what automated checks passed, and ask the human user to validate on physical hardware and/or a test VM for any change affecting runtime audio, USB, PnP, ASIO, panel, or installer behavior:
 
-- **Unpatched Windows 7 RTM (Build 7600) / SP1 (x64 & x86):** Verify `install.bat`, Device Manager (`MI_00 -> ds_orca_uac2`, no Code 52), WASAPI + ASIO (`44.1–192 kHz`), panel launch/volume/Safe Mode, and USB 2.0 EHCI vs. third-party USB 3.0 xHCI behavior.
+- **Windows Vista SP2 & Unpatched Windows 7 RTM (Build 7600) / SP1 (x64 & x86):** Verify `install.bat`, Device Manager (`MI_00 -> ds_orca_uac2`, no Code 52), WASAPI + ASIO (`44.1–192 kHz`), panel launch/volume/Safe Mode, sleep/resume reconnect, and USB 2.0 EHCI vs. third-party USB 3.0 xHCI behavior.
 - **Real USB hardware listening:** Check for clicks, pops, glitches, distortion, channel swaps, or clock drift across `44.1`–`192 kHz`.
-- **DAW session testing:** Verify in real DAWs (e.g., **Pro Tools 10** & **ACID Pro 7** on Windows 7 x86, **Pro Tools 12.5** on Windows 8.1 x64, **Nuendo 14** on Windows 10/11 x64, **FL Studio**, **REAPER**, **Ableton Live**, **Adobe Audition**) including buffer-size changes (`64`–`2048`) and `IASIO::controlPanel()`.
+- **DAW session testing:** Verify in real DAWs (e.g., **FL Studio 21** on Windows Vista SP2 x64, **Pro Tools 10** & **ACID Pro 7** on Windows 7 x86, **Pro Tools 12.5** on Windows 8.1 x64, **Nuendo 14** on Windows 10/11 x64, **REAPER**, **Ableton Live**, **Adobe Audition**) including buffer-size changes (`64`–`2048`) and `IASIO::controlPanel()`.
 - **Hot-unplug / surprise removal & sleep/resume:** Unplug and replug mid-stream while both a DAW and `ds_orca_panel.exe` are open.
 - **Multi-client mismatched sample rates:** Play browser/WASAPI audio concurrently with an active ASIO session at a different sample rate (e.g., `48 kHz` WASAPI + `44.1 kHz` / `96 kHz` ASIO) to stress the kernel integer SRC + drift FIFO.
 - **Ryzen / hybrid CPU Safe Mode stress:** Toggle Safe Mode (`6` vs. `8` URBs) under low-buffer load.
 - **Test-signed install, upgrade, and uninstall:** Run `install.bat` / `uninstall.bat` or `tests/vm_verify.ps1` on physical Windows or a Windows 7/8.1/10/11 VM (with `bcdedit /set testsigning on` on x64 and Driver Verifier where applicable).
 
-### Hardware Porting Requests
+### Hardware Porting & Reverse Engineering Requests
 
-If the user asks to port this driver stack to another USB audio interface, read and follow `docs/PORTING_PROMPT.md` before modifying any code. The porting workflow requires the target hardware to be physically plugged in and runs the `tools/uac2_probe.py` UAC 2.0 Synchronous-OUT compatibility gate first.
+If the user asks to reverse-engineer or port this driver stack to another USB audio interface, read and follow `docs/PORTING_PROMPT.md` before modifying any code. For full cross-platform UAC 1.0/2.0/3.0 hardware profiling and AI-ready dossiers, use the dedicated spun-off tool **[`momochisoundpost/usb-audio-probe`](https://github.com/momochisoundpost/usb-audio-probe)** (spun off from `tools/uac2_probe.py`), and run the UAC 2.0 Synchronous-OUT compatibility gate (`tools/uac2_probe.py --check-compat` on Windows or `usb-audio-probe`) with the target hardware physically plugged in first.

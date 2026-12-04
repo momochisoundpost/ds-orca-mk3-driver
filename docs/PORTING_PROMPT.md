@@ -9,8 +9,10 @@ The prompt enforces a **live hardware compatibility gate** before any code is mo
 
 ## Prerequisites
 
-1. **Target USB audio interface physically plugged in** to your Windows PC (do not run this workflow offline without the hardware attached).
-2. **Python 3** available on `PATH` (used by `tools/uac2_probe.py` and `tools/check_win81_imports.py`).
+1. **Target USB audio interface physically plugged in** to your PC (do not run this workflow offline without the hardware attached).
+2. **Hardware Profiling Tool:**
+   - **Recommended for full reverse engineering & cross-platform UAC 1.0/2.0/3.0 profiling:** [**`momochisoundpost/usb-audio-probe`**](https://github.com/momochisoundpost/usb-audio-probe) — dedicated zero-dependency Python 3.10+ profiler spun off from `tools/uac2_probe.py` (decodes UAC 1/2/3 descriptors, sync models, chipset quirks, read-only EP0 entity states, DSD/HID/DFU, and emits AI-ready Markdown + JSON dossiers on Linux and Windows).
+   - **Quick in-repo Windows gate:** `tools/uac2_probe.py` (Python 3) remains bundled in this repository for direct Windows `--check-compat` gating alongside `tools/check_win81_imports.py`.
 3. **Local WDK + MSVC toolchain** (`10.0.26100.0` kits + `10.0.22621.0` `km\x86` + MSVC) configured at `.tools\toolchain`, `..\..\.tools\toolchain`, or `%DSORCA_TOOLCHAIN%` (see `AGENTS.md`).
 4. **Windows Test-Signing** enabled on the 64-bit test PC or VM (`bcdedit /set testsigning on` + reboot) before running the final human hardware/DAW verification checklist.
 
@@ -30,13 +32,13 @@ You are porting the `ds-orca-mk3-driver` Windows WDM/WaveRT + ASIO 2.3 + tray co
 ## Mandatory Rules
 
 1. **Read `AGENTS.md` first** and obey every architecture and ABI invariant:
-   - Pure WDM + PortCls WaveRT targeting Windows 7+ x64 & x86 (`NTDDI_WIN7`, `/SUBSYSTEM:NATIVE,6.01`, `POOL_NX_OPTIN=1` with `NonPagedPool`/`ExDefaultMdlProtection`, `BufferOverflowK.lib`) with **zero KMDF (`Wdf*`)**, **no Windows 8+/10+ kernel imports**, and **no `IoIs32bitProcess` on x86** (`tools/check_win81_imports.py` must pass on both x64 and x86 `.sys` and `--usermode` PEs).
+   - Pure WDM + PortCls WaveRT targeting Windows Vista SP2+ x64 & x86 (`NTDDI_VISTA`, `/SUBSYSTEM:NATIVE,6.00`, `POOL_NX_OPTIN=1` with `NonPagedPool`/`ExDefaultMdlProtection`, `BufferOverflowK.lib`) with **zero KMDF (`Wdf*`)**, **no Windows 7+/8+/10+ kernel imports** (such as `PcUnregisterAdapterPowerManagement`), **no `IoIs32bitProcess` on x86**, and **no static `ChangeWindowMessageFilterEx` in user-mode** (`tools/check_win81_imports.py` must pass at `<= 6.0` on both x64 and x86 `.sys` and `--usermode` PEs).
    - Pure C11 integer-only `core/` (`/TC /std:c11`, no floating point in kernel, no Windows headers).
    - WOW64-safe kernel/user ABI in `shared/dsorca_ioctl.h` with compile-time `sizeof` assertions (`dsorca_chk_*_size`).
    - Non-exclusive `\ctrl` interface (`GUID_DEVINTERFACE_DSORCA_CONTROL`) vs. exclusive single-DAW `\asio` interface (`GUID_DEVINTERFACE_DSORCA_ASIO`).
-   - Full PnP removal, vetoed removal, and surprise-removal safety in `driver/adapter.cpp` and `panel/ds_orca_panel.cpp`.
-2. **Require live plugged-in hardware:** Before inspecting or editing any code, confirm with me that my target USB audio interface is physically plugged in to this Windows machine.
-3. **Never guess hardware parameters:** Never invent or assume VID, PID, `bcdDevice`, endpoints, `wMaxPacketSize`, `bSubslotSize`, channel counts, or UAC 2.0 entity IDs. Every hardware fact must come directly from `tools/uac2_probe.py` against the live plugged-in device.
+   - Full PnP removal, vetoed removal, sleep/resume, and surprise-removal safety in `driver/adapter.cpp` and `panel/ds_orca_panel.cpp`.
+2. **Require live plugged-in hardware:** Before inspecting or editing any code, confirm with me that my target USB audio interface is physically plugged in (or that I have provided a live dossier captured by [`momochisoundpost/usb-audio-probe`](https://github.com/momochisoundpost/usb-audio-probe) from the plugged-in hardware).
+3. **Never guess hardware parameters:** Never invent or assume VID, PID, `bcdDevice`, endpoints, `wMaxPacketSize`, `bSubslotSize`, channel counts, or UAC 2.0 entity IDs. Every hardware fact must come directly from [`usb-audio-probe`](https://github.com/momochisoundpost/usb-audio-probe) or `tools/uac2_probe.py` against the live plugged-in device.
 
 ---
 
@@ -124,7 +126,7 @@ Then follow the matching path below and inspect `docs/recon-<model>.md` before e
 
 ## Phase 3 — Build, Automated Audits & Mandatory Human-in-the-Loop Testing
 
-1. Run the full offline build, test, Win7 (`6.1`) PE import audit, and dual-signing pipeline:
+1. Run the full offline build, test, Vista (`6.0`) PE import audit, and dual-signing pipeline:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\build_dist.ps1
    ```

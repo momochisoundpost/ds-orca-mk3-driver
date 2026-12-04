@@ -4,13 +4,11 @@ on:
   push:
     branches:
       - main
-      - vista-sp2-support
     tags:
       - "v*"
   pull_request:
     branches:
       - main
-      - vista-sp2-support
   workflow_dispatch:
 
 permissions:
@@ -68,7 +66,7 @@ jobs:
               $ver = "dev"
           }
           $zipName = "ds-orca-mk3-driver-v$ver-win32-win64.zip"
-          $latestName = "ds-orca-mk3-driver-vista-beta-win32-win64.zip"
+          $latestName = "ds-orca-mk3-driver-latest-win32-win64.zip"
           New-Item -ItemType Directory -Path release_out -Force | Out-Null
           Compress-Archive -Path "dist\ds-orca-mk3-driver\*" -DestinationPath "release_out\$zipName" -Force
           Copy-Item "release_out\$zipName" "release_out\$latestName" -Force
@@ -84,21 +82,20 @@ jobs:
           path: release_out/${{ steps.pkg.outputs.zip_name }}
           retention-days: 90
 
-      - name: Publish rolling Vista SP2 Beta pre-release (vista-sp2-support branch)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/vista-sp2-support'
+      - name: Publish rolling latest CI build (main branch)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: vista-sp2-beta
-          name: "v${{ steps.pkg.outputs.version }} Beta — Windows Vista SP2 / 7 / 8.1 / 10 / 11 (x64 & x86)"
+          tag_name: latest-build
+          name: "Latest Build (v${{ steps.pkg.outputs.version }}) — Windows Vista SP2 / 7 / 8.1 / 10 / 11 (x64 & x86)"
           prerelease: true
           make_latest: false
           body: |
-            Automated CI build from branch `vista-sp2-support` (commit `${{ github.sha }}`).
+            Automated CI build from `main` (commit `${{ github.sha }}`).
 
-            ### Highlights
-            - **Experimental Windows Vista SP2 (x64 & x86)** support alongside **Windows 7 (RTM / SP1), 8.1, 10 (x86 & x64), and 11**.
+            ### Supported OS
+            - **Windows Vista SP2, Windows 7 (RTM / SP1), Windows 8.1, Windows 10 (32-bit & 64-bit), and Windows 11 (64-bit)**.
             - All kernel & user-mode binaries audited to Windows Vista `6.0` PE ceiling with dual SHA-1 + SHA-256 Authenticode signatures and `Vista_X86,Vista_X64` catalog targets.
-            - Includes sleep/resume control-panel reconnect fix.
 
             ### Quick Install (Offline)
             1. *(64-bit Windows)* Enable Test-Signing once in an elevated Command Prompt and reboot:
@@ -108,7 +105,17 @@ jobs:
                ```
             2. Extract the ZIP to a local folder, plug in your DS-ORCA MK3, and run `install.bat` as Administrator.
 
-            *(Both ZIP files below are identical; `ds-orca-mk3-driver-vista-beta-win32-win64.zip` is a stable direct-download link for the README.)*
+            *(Both ZIP files below are identical; `ds-orca-mk3-driver-latest-win32-win64.zip` is a stable direct-download link for the README.)*
           files: |
             release_out/${{ steps.pkg.outputs.zip_name }}
             release_out/${{ steps.pkg.outputs.latest_name }}
+
+      - name: Publish official versioned release (v* tags)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "v${{ steps.pkg.outputs.version }} — Windows Vista SP2 / 7 / 8.1 / 10 / 11 (x64 & x86)"
+          prerelease: false
+          make_latest: true
+          files: |
+            release_out/${{ steps.pkg.outputs.zip_name }}

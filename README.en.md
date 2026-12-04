@@ -4,14 +4,13 @@
 
 # DS-ORCA MK3 Native Windows Driver & Control Panel
 
-[![Build & Package Driver](https://github.com/momochisoundpost/ds-orca-mk3-driver/actions/workflows/build-driver.yml/badge.svg?branch=vista-sp2-support)](https://github.com/momochisoundpost/ds-orca-mk3-driver/actions/workflows/build-driver.yml)
+[![Build & Package Driver](https://github.com/momochisoundpost/ds-orca-mk3-driver/actions/workflows/build-driver.yml/badge.svg?branch=main)](https://github.com/momochisoundpost/ds-orca-mk3-driver/actions/workflows/build-driver.yml)
 
-> **⬇️ Latest Beta Download (Auto-Built via CI — `v27.0.0.1` Vista SP2 Beta):** [**Direct Download (`ds-orca-mk3-driver-vista-beta-win32-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/download/vista-sp2-beta/ds-orca-mk3-driver-vista-beta-win32-win64.zip) | [Pre-Release Page](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/vista-sp2-beta)  
-> *(Experimental community testing build for **Windows Vista SP2**, plus **Windows 7 RTM/SP1, 8.1, 10 32-bit & 64-bit, and 11**)*  
-> **Latest Official Stable Release:** [**v27.0 — Download Offline Bundle (`ds-orca-mk3-driver-v27.0-win32-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v27.0)  
-> **Verified Stable (`v27.0`):** **Pro Tools 10** & **ACID Pro 7** (Windows 7 32-bit), **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, **REAPER**, **Ableton Live**, & **Adobe Audition**
+> **⬇️ Latest Driver Download (`v27.1` — Auto-Built via CI):** [**Direct Download (`ds-orca-mk3-driver-latest-win32-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/download/latest-build/ds-orca-mk3-driver-latest-win32-win64.zip) | [All Releases](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases)  
+> *(Official **Windows Vista SP2, Windows 7 RTM/SP1, 8.1, 10 32-bit & 64-bit, and 11** support)*  
+> **Verified Stable:** **FL Studio 21** (Windows Vista SP2 x64), **Pro Tools 10** & **ACID Pro 7** (Windows 7 32-bit), **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **REAPER**, **Ableton Live**, & **Adobe Audition**
 
-An open-source, native Windows kernel-mode USB Audio Class 2.0 (UAC2) driver, dual-architecture ASIO 2.3 stack, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) — bringing full-duplex studio audio, **Windows Vista SP2 (Beta), Windows 7 (RTM / SP1) & Windows 8.1** support, **32-bit (x86) + 64-bit (x64)** builds, and zero-workaround **multi-client audio** to Windows Vista SP2, 7, 8.1, 10, and 11.
+An open-source, native Windows kernel-mode USB Audio Class 2.0 (UAC2) driver, dual-architecture ASIO 2.3 stack, and native Win32 system-tray control panel for the **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) — bringing full-duplex studio audio, **Windows Vista SP2, Windows 7 (RTM / SP1) & Windows 8.1** support, **32-bit (x86) + 64-bit (x64)** builds, and zero-workaround **multi-client audio** to Windows Vista SP2, 7, 8.1, 10, and 11.
 
 ---
 
@@ -28,7 +27,7 @@ This project replaces the generic class driver on Windows with a dedicated nativ
 
 ## Key Features
 
-- **Windows Vista SP2 (Beta), Windows 7 (RTM Build 7600 / SP1), 8.1, 10 (32-bit & 64-bit), and 11 support:** Pure **WDM + PortCls WaveRT** kernel drivers (`x64\ds_orca_uac2.sys` and `x86\ds_orca_uac2.sys`, `DriverVer = 27.0.0.1`) compiled against the Windows Vista ABI (`NTDDI_VISTA` / `6.00`, `BufferOverflowK.lib`) with **zero KMDF runtime dependency** and `POOL_NX_OPTIN=1` runtime NX pool/MDL opt-in (keeping full NX hardening on Windows 8.1/10/11 while running safely on Windows Vista SP2 and unpatched Windows 7 RTM).
+- **Windows Vista SP2, Windows 7 (RTM Build 7600 / SP1), 8.1, 10 (32-bit & 64-bit), and 11 support:** Pure **WDM + PortCls WaveRT** kernel drivers (`x64\ds_orca_uac2.sys` and `x86\ds_orca_uac2.sys`, `DriverVer = 27.1.0.0`) compiled against the Windows Vista ABI (`NTDDI_VISTA` / `6.00`, `BufferOverflowK.lib`) with **zero KMDF runtime dependency** and `POOL_NX_OPTIN=1` runtime NX pool/MDL opt-in (keeping full NX hardening on Windows 8.1/10/11 while running safely on Windows Vista SP2 and unpatched Windows 7 RTM).
 - **Native ASIO 2.3 (x64 & x86):** Dual-architecture COM DLLs (`ds_orca_asio64.dll` and `ds_orca_asio32.dll`, static `/MT` CRT) verified stable with **Pro Tools 10** & **ACID Pro 7** (Windows 7 32-bit), **Pro Tools 12.5**, **Nuendo 14**, **FL Studio**, **REAPER**, **Ableton Live**, and **Adobe Audition**, supporting 64-bit DAWs, 32-bit WOW64 DAWs on x64, and native 32-bit DAWs on x86 Windows with 2-in/2-out `ASIOSTInt32LSB` (24-bit MSB-aligned) channels and power-of-two buffers (`64`–`2048` samples).
 - **True multi-client audio at any sample rate:** A unified kernel streaming engine owns the USB pipes and mixes Windows WDM/WASAPI Shared Mode audio into the active ASIO output — including an integer fixed-point kernel resampler when Windows and your DAW run at different sample rates.
 - **Native Win32 System-Tray Control Panel (`x64` & `x86` `ds_orca_panel.exe`):**
@@ -93,9 +92,9 @@ Captured from the live USB descriptors of `USB\VID_0D8C&PID_0270&REV_0104`:
    bcdedit /set testsigning on
    shutdown /r /t 0
    ```
-2. Download [`ds-orca-mk3-driver-v27.0-win32-win64.zip`](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v27.0) and extract it to a local folder (e.g., `C:\ds-orca-mk3-driver`).
+2. Download [`ds-orca-mk3-driver-latest-win32-win64.zip`](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/download/latest-build/ds-orca-mk3-driver-latest-win32-win64.zip) *(or a tagged release from the [Releases page](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases))* and extract it to a local folder (e.g., `C:\ds-orca-mk3-driver`).
    - *Offline / airgapped studio tip:* If your studio PC is intentionally disconnected from the internet for stability, you can download the `.zip` on your phone and transfer it over USB cable, or copy it via a USB flash drive first before extracting locally.
-3. Plug in the DS-ORCA MK3 and run `install.bat` **as Administrator** (auto-detects x64 vs. x86 Windows, imports `ds_orca_test_root_sha1.cer` & `ds_orca_test_root.cer`, installs multi-arch `ds_orca_uac2.inf` v27.0.0.0, registers `ds_orca_asio64.dll` + `ds_orca_asio32.dll` on x64 or `ds_orca_asio32.dll` on x86, installs the native `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility minimized).
+3. Plug in the DS-ORCA MK3 and run `install.bat` **as Administrator** (auto-detects x64 vs. x86 Windows, imports `ds_orca_test_root_sha1.cer` & `ds_orca_test_root.cer`, installs multi-arch `ds_orca_uac2.inf` v27.1.0.0, registers `ds_orca_asio64.dll` + `ds_orca_asio32.dll` on x64 or `ds_orca_asio32.dll` on x86, installs the native `ds_orca_panel.exe` to `%ProgramFiles%\DS-ORCA MK3\` with Run autostart, and starts the tray utility minimized).
 4. To uninstall completely, run `uninstall.bat` **as Administrator**.
 
 ---
@@ -142,9 +141,9 @@ ds-orca-mk3-driver/
 ├── driver/        # Pure WDM + PortCls WaveRT dual-arch kernel driver (x64 & x86 ds_orca_uac2.sys)
 ├── asio/          # Dual-arch (x64/x86) ASIO 2.3 COM DLLs & modal fallback control panel
 ├── panel/         # Native Win32 5-tab system-tray control panel (x64 & x86 ds_orca_panel.exe)
-├── pkg/           # Multi-arch INF (v27.0.0.0, NTx86+NTamd64), offline Win7+ install/uninstall scripts
-├── scripts/       # Build (WDK 26100 + 22621 km\x86), Win7 PE audit & dual-signing bundle scripts
-├── tools/         # Live UAC2 descriptor/WASAPI recon probe & Win7 PE32/PE32+ import validator
+├── pkg/           # Multi-arch INF (v27.1.0.0, NTx86+NTamd64), offline Vista+ install/uninstall scripts
+├── scripts/       # Build (WDK 26100 + 22621 km\x86), Vista 6.0 PE audit & dual-signing bundle scripts
+├── tools/         # Local UAC2 probe (uac2_probe.py) & Vista 6.0 PE32/PE32+ import validator
 └── tests/         # Core C11 unit tests, x64/x86 ASIO host, WASAPI players & PS 2.0+ VM verify script
 ```
 
@@ -155,19 +154,21 @@ powershell -ExecutionPolicy Bypass -File scripts\build_dist.ps1
 
 ---
 
-## Porting to Another Audio Interface (AI Agent Prompt)
+## Reverse Engineering & Porting to Another Audio Interface (AI Agent Prompt)
 
-Want to adapt this driver stack for another USB audio interface using an AI coding agent (Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, etc.)? See [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md) and [`AGENTS.md`](AGENTS.md).
+Want to reverse-engineer a USB audio interface or adapt this driver stack using an AI coding agent (Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, etc.)?
 
-- **Prerequisites:** Your target audio interface **must be physically plugged in** to the Windows PC during porting, with Python 3, the local WDK/MSVC toolchain (`10.0.26100.0` + `10.0.22621.0` `km\x86` + MSVC), and Windows Test-Signing (`bcdedit /set testsigning on` on x64) ready for final hardware verification.
-- **Compatibility at a glance:** Built for **USB 2.0 High-Speed UAC 2.0 Synchronous-OUT** interfaces (including models with extra channels). The live `tools/uac2_probe.py --check-compat` gate automatically **stops** for **UAC 1.0**, non-High-Speed USB, or **Asynchronous-OUT with an explicit feedback endpoint** devices so an AI agent will not force an incompatible architecture.
+- **Dedicated Hardware Profiler ([`momochisoundpost/usb-audio-probe`](https://github.com/momochisoundpost/usb-audio-probe)):** A standalone cross-platform (Linux & Windows) USB Audio Class **1.0 / 2.0 / 3.0** profiler spun off from `tools/uac2_probe.py` in this repo — featuring full descriptor/topology parsing, sync-model & chipset quirk analysis, read-only EP0 entity probing, DSD/HID/DFU detection, and AI-ready Markdown + JSON dossiers.
+- **Porting Guide & Compatibility Gate:** See [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md) and [`AGENTS.md`](AGENTS.md). `tools/uac2_probe.py` remains in-repo for quick local Windows `--check-compat` gating.
+- **Prerequisites:** Your target audio interface **must be physically plugged in** during profiling and porting, with Python 3, the local WDK/MSVC toolchain (`10.0.26100.0` + `10.0.22621.0` `km\x86` + MSVC), and Windows Test-Signing (`bcdedit /set testsigning on` on x64) ready for final hardware verification.
+- **Compatibility at a glance:** Built for **USB 2.0 High-Speed UAC 2.0 Synchronous-OUT** interfaces (including models with extra channels). The live compatibility gate automatically **stops** for **UAC 1.0**, non-High-Speed USB, or **Asynchronous-OUT with an explicit feedback endpoint** devices so an AI agent will not force an incompatible architecture.
 - **Contributing back:** If your interface behaves identically to DS-ORCA MK3 (`compatible_same`) and passes physical DAW/hardware verification, you are welcome to contribute its `docs/recon-<model>.md` report and INF hardware ID back to this repository via PR or issue.
 
 Quick starter prompt (or copy the full prompt from [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md)):
 
 ```text
 Read AGENTS.md and follow docs/PORTING_PROMPT.md step by step to port this driver stack to my connected USB audio interface.
-Confirm my hardware is plugged in first, run tools/uac2_probe.py to check UAC 2.0 Synchronous-OUT compatibility, and stop immediately if incompatible.
+Use https://github.com/momochisoundpost/usb-audio-probe (or tools/uac2_probe.py --check-compat in this repo) to check UAC 2.0 Synchronous-OUT compatibility first, and stop immediately if incompatible.
 ```
 
 ---

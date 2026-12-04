@@ -4,14 +4,13 @@
 
 # Driver Windows Native & Control Panel — Dolphin Sound DS-ORCA MK3
 
-[![Build & Package Driver](https://github.com/momochisoundpost/ds-orca-mk3-driver/actions/workflows/build-driver.yml/badge.svg?branch=vista-sp2-support)](https://github.com/momochisoundpost/ds-orca-mk3-driver/actions/workflows/build-driver.yml)
+[![Build & Package Driver](https://github.com/momochisoundpost/ds-orca-mk3-driver/actions/workflows/build-driver.yml/badge.svg?branch=main)](https://github.com/momochisoundpost/ds-orca-mk3-driver/actions/workflows/build-driver.yml)
 
-> **⬇️ Download Beta Terbaru (Auto-Build CI — `v27.0.0.1` Vista SP2 Beta):** [**Download Langsung (`ds-orca-mk3-driver-vista-beta-win32-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/download/vista-sp2-beta/ds-orca-mk3-driver-vista-beta-win32-win64.zip) | [Halaman Pre-Release](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/vista-sp2-beta)  
-> *(Eksperimental untuk uji coba komunitas di **Windows Vista SP2**, serta **Windows 7 RTM/SP1, 8.1, 10 32-bit & 64-bit, dan 11**)*  
-> **Rilis Stabil Terbaru:** [**v27.0 — Download Paket Offline (`ds-orca-mk3-driver-v27.0-win32-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v27.0)  
-> **Sudah Dites Stabil (`v27.0`):** **Pro Tools 10** & **ACID Pro 7** (Windows 7 32-bit), **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **FL Studio**, **REAPER**, **Ableton Live**, & **Adobe Audition**
+> **⬇️ Download Driver Terbaru (`v27.1` — Auto-Build CI):** [**Download Langsung (`ds-orca-mk3-driver-latest-win32-win64.zip`)**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/download/latest-build/ds-orca-mk3-driver-latest-win32-win64.zip) | [Semua Rilis](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases)  
+> *(Mendukung resmi **Windows Vista SP2, Windows 7 RTM/SP1, 8.1, 10 32-bit & 64-bit, dan 11**)*  
+> **Sudah Dites Stabil:** **FL Studio 21** (Windows Vista SP2 x64), **Pro Tools 10** & **ACID Pro 7** (Windows 7 32-bit), **Pro Tools 12.5** (Windows 8.1 x64), **Nuendo 14** (Windows 10 x64), **REAPER**, **Ableton Live**, & **Adobe Audition**
 
-Driver *open-source* buatan komunitas untuk **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) di **Windows Vista SP2 (Beta), Windows 7 (RTM / SP1), 8.1, 10 (32-bit dan 64-bit), dan 11**.
+Driver *open-source* buatan komunitas untuk **Dolphin Sound DS-ORCA MK3** (`USB\VID_0D8C&PID_0270`) di **Windows Vista SP2, Windows 7 (RTM / SP1), 8.1, 10 (32-bit dan 64-bit), dan 11**.
 
 Dirancang khusus untuk kebutuhan *home recording* supaya DS-ORCA MK3 bisa langsung dipakai rekaman dan *mixing* layaknya *audio interface* studio profesional — **dengan ASIO native, multi-client audio, dan Control Panel di System Tray, tanpa perlu ASIO4ALL atau Voicemeeter**.
 
@@ -30,7 +29,7 @@ Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel
 
 ## Fitur Utama
 
-- **Jalan di Windows Vista SP2 (Beta), Windows 7 (RTM Build 7600 / SP1), 8.1, 10 (32-bit dan 64-bit), dan 11:** Termasuk Windows Vista SP2 dan Windows 7 RTM polos tanpa update SHA-2! Driver kernel (`x64` & `x86`, PE ceiling `6.0`) memakai *runtime NX opt-in* (`POOL_NX_OPTIN=1`) sehingga tetap aman di Vista SP2 / Windows 7 sambil mempertahankan proteksi memori NX penuh di Windows 8.1 / 10 / 11.
+- **Jalan di Windows Vista SP2, Windows 7 (RTM Build 7600 / SP1), 8.1, 10 (32-bit dan 64-bit), dan 11:** Termasuk Windows Vista SP2 dan Windows 7 RTM polos tanpa update SHA-2! Driver kernel (`x64` & `x86`, PE ceiling `6.0`) memakai *runtime NX opt-in* (`POOL_NX_OPTIN=1`) sehingga tetap aman di Vista SP2 / Windows 7 sambil mempertahankan proteksi memori NX penuh di Windows 8.1 / 10 / 11.
 - **ASIO Native (64-bit & 32-bit):** Mendukung DAW 64-bit maupun 32-bit (termasuk WOW64 di Windows 64-bit dan native 32-bit di Windows x86) — sudah dites stabil di **Pro Tools 10** & **ACID Pro 7** (Windows 7 32-bit), **Pro Tools 12.5**, **Nuendo 14**, **FL Studio**, **REAPER**, **Ableton Live**, dan **Adobe Audition** dengan *sample rate* `44.1 / 48 / 96 kHz` (hingga `192 kHz`) dan *buffer size* `64`–`2048` samples.
 - **Multi-Client Audio (DAW & Suara Windows Bunyi Barengan):** Buka DAW sambil memutar referensi di YouTube, Spotify, atau mengecek sampel di Explorer tanpa rebutan *soundcard* — meskipun *sample rate* Windows dan DAW berbeda.
 - **Control Panel di System Tray (`ds_orca_panel.exe`, native x64 & x86):**
@@ -52,7 +51,7 @@ Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel
    bcdedit /set testsigning on
    shutdown /r /t 0
    ```
-2. Download [**`ds-orca-mk3-driver-v27.0-win32-win64.zip`**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/tag/v27.0), lalu ekstrak ke folder lokal (misalnya `C:\ds-orca-mk3-driver`).
+2. Download [**`ds-orca-mk3-driver-latest-win32-win64.zip`**](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases/download/latest-build/ds-orca-mk3-driver-latest-win32-win64.zip) *(atau versi rilis tertentu di [Halaman Releases](https://github.com/momochisoundpost/ds-orca-mk3-driver/releases))*, lalu ekstrak ke folder lokal (misalnya `C:\ds-orca-mk3-driver`).
    - *Tips buat PC studio tanpa internet (offline):* Kamu bisa download file `.zip`-nya lewat HP lalu transfer via kabel data, atau *copy* dulu ke flashdisk dari komputer lain, baru pindahkan ke folder lokal di PC studio.
 3. Colokkan **DS-ORCA MK3** ke port USB, lalu klik kanan **`install.bat`** → **Run as Administrator**. Script otomatis mendeteksi Windows 64-bit atau 32-bit, mengimpor sertifikat root SHA-1 & SHA-256, memasang driver kernel yang sesuai, mendaftarkan ASIO, dan memasang Control Panel.
 4. Selesai! Ikon **DS-ORCA MK3 Control Panel** otomatis muncul di pojok kanan bawah taskbar, dan di DAW tinggal pilih **DS-ORCA MK3** sebagai *Playback Engine / ASIO Device*.
@@ -104,9 +103,9 @@ ds-orca-mk3-driver/
 ├── driver/        # Kernel driver WDM + PortCls WaveRT dual-arch (x64 & x86 ds_orca_uac2.sys)
 ├── asio/          # COM DLL ASIO 2.3 dual-arch (ds_orca_asio64/32.dll)
 ├── panel/         # Utility Win32 System-Tray 5-tab dual-arch (x64 & x86 ds_orca_panel.exe)
-├── pkg/           # INF multi-arch (v27.0.0.0, NTx86+NTamd64), install.bat & uninstall.bat offline
-├── scripts/       # Script build (WDK 26100 + 22621 km\x86), audit PE Win7 & dual-signing (build_dist.ps1)
-├── tools/         # Probe descriptor UAC2 & validator PE Windows 7 (PE32 + PE32+, --usermode)
+├── pkg/           # INF multi-arch (v27.1.0.0, NTx86+NTamd64), install.bat & uninstall.bat offline
+├── scripts/       # Script build (WDK 26100 + 22621 km\x86), audit PE Vista 6.0 & dual-signing (build_dist.ps1)
+├── tools/         # Probe UAC2 lokal (uac2_probe.py) & validator PE Vista 6.0 (PE32 + PE32+, --usermode)
 └── tests/         # Unit test C11, host compliance ASIO, WASAPI player & harness uji VM (PS 2.0+)
 ```
 
@@ -119,19 +118,21 @@ Lihat [README.en.md](README.en.md) untuk dokumentasi arsitektur teknis lengkap d
 
 ---
 
-## Porting ke Audio Interface Lain (dengan AI Agent)
+## Reverse Engineering & Porting ke Audio Interface Lain (dengan AI Agent)
 
-Ingin mem-porting driver ini untuk *audio interface* USB lain menggunakan *AI coding agent* (Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, dll.)? Gunakan panduan di [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md) dan [`AGENTS.md`](AGENTS.md).
+Ingin melakukan *reverse engineering* perangkat USB audio lain atau mem-porting driver ini menggunakan *AI coding agent* (Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, dll.)?
 
-- **Prasyarat:** *Audio interface* target **wajib terpasang secara fisik** ke PC Windows saat proses porting berlangsung, bersama Python 3, *toolchain* lokal WDK/MSVC (`10.0.26100.0` + `10.0.22621.0` `km\x86` + MSVC), serta Windows Test-Signing (`bcdedit /set testsigning on` pada x64) untuk verifikasi akhir di perangkat asli.
-- **Ringkasan kompatibilitas:** Cocok untuk *interface* **USB 2.0 High-Speed UAC 2.0 Synchronous-OUT** (termasuk model dengan jumlah *channel* lebih banyak). Tahap pemeriksaan langsung `tools/uac2_probe.py --check-compat` akan **otomatis berhenti** jika perangkat memakai **UAC 1.0**, bukan USB High-Speed, atau **Asynchronous-OUT dengan *feedback endpoint*** agar AI agent tidak memaksakan arsitektur yang tidak cocok.
+- **Tool Reverse Engineering & Profiling Khusus ([`momochisoundpost/usb-audio-probe`](https://github.com/momochisoundpost/usb-audio-probe)):** Tool *hardware profiler* lintas-platform (Linux & Windows) yang di-*spin off* dari `tools/uac2_probe.py` di repo ini — mendukung UAC 1.0, UAC 2.0, dan UAC 3.0 lengkap dengan analisis *sync model*/*quirk*, *read-only EP0 probing*, deteksi chipset/DSD/HID, dan *dossier* Markdown + JSON siap pakai untuk AI agent.
+- **Panduan Porting & Gate Kompatibilitas:** Gunakan panduan di [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md) dan [`AGENTS.md`](AGENTS.md). `tools/uac2_probe.py` tetap tersedia di dalam repo ini untuk cek cepat `--check-compat` langsung di Windows.
+- **Prasyarat:** *Audio interface* target **wajib terpasang secara fisik** saat proses *profiling* & porting berlangsung, bersama Python 3, *toolchain* lokal WDK/MSVC (`10.0.26100.0` + `10.0.22621.0` `km\x86` + MSVC), serta Windows Test-Signing (`bcdedit /set testsigning on` pada x64) untuk verifikasi akhir di perangkat asli.
+- **Ringkasan kompatibilitas:** Cocok untuk *interface* **USB 2.0 High-Speed UAC 2.0 Synchronous-OUT** (termasuk model dengan jumlah *channel* lebih banyak). Tahap pemeriksaan kompatibilitas akan **otomatis berhenti** jika perangkat memakai **UAC 1.0**, bukan USB High-Speed, atau **Asynchronous-OUT dengan *feedback endpoint*** agar AI agent tidak memaksakan arsitektur yang tidak cocok.
 - **Kontribusi ke repository:** Jika perangkat hasil porting berperilaku identik dengan DS-ORCA MK3 (`compatible_same`) dan sudah lolos uji langsung di DAW, kamu dipersilakan mengirim laporan *recon* (`docs/recon-<model>.md`) dan *hardware ID* INF-nya kembali ke repository ini lewat PR atau issue.
 
 Prompt pembuka singkat (atau salin prompt lengkapnya dari [`docs/PORTING_PROMPT.md`](docs/PORTING_PROMPT.md)):
 
 ```text
 Baca AGENTS.md dan ikuti docs/PORTING_PROMPT.md langkah demi langkah untuk mem-porting driver ini ke audio interface USB saya yang terpasang.
-Pastikan hardware sudah dicolokkan dulu, jalankan tools/uac2_probe.py untuk cek kompatibilitas UAC 2.0 Synchronous-OUT, dan langsung berhenti jika tidak kompatibel.
+Gunakan https://github.com/momochisoundpost/usb-audio-probe (atau tools/uac2_probe.py --check-compat di repo ini) untuk cek kompatibilitas UAC 2.0 Synchronous-OUT dulu, dan langsung berhenti jika tidak kompatibel.
 ```
 
 ---
