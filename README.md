@@ -20,7 +20,7 @@ Dirancang khusus untuk kebutuhan *home recording* supaya DS-ORCA MK3 bisa langsu
 
 Dolphin Sound DS-ORCA MK3 menggunakan *chip* USB Audio Class 2.0 (2-in / 2-out, sampai 24-bit / 192 kHz) yang langsung *plug-and-play* di macOS, tetapi menemui dua kendala besar di Windows:
 
-1. **Tidak terdeteksi di Windows 7 & Windows 8.1:** Windows 7 dan Windows 8.1 belum memiliki driver bawaan `usbaudio2.sys` (baru ada di Windows 10 v1703), sehingga PC/laptop lawas — termasuk Windows 7 32-bit sekalipun — tidak bisa memakai soundcard ini.
+1. **Tidak terdeteksi di Windows Vista, Windows 7 & Windows 8.1:** Windows Vista, Windows 7, dan Windows 8.1 belum memiliki driver bawaan `usbaudio2.sys` (baru ada di Windows 10 v1703), sehingga PC/laptop lawas — termasuk Windows Vista SP2 maupun Windows 7 32-bit sekalipun — tidak bisa memakai soundcard ini.
 2. **Tidak ada ASIO Native & rebutan suara di Windows 10/11:** Driver bawaan Windows hanya menyediakan WDM/WASAPI tanpa ASIO native. Memakai ASIO4ALL sering membuat suara Windows lain (browser, YouTube, pemutar sampel) mati total saat DAW sedang terbuka.
 
 Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel ringan yang menggantikan driver generik tersebut.
@@ -30,7 +30,7 @@ Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel
 ## Fitur Utama
 
 - **Jalan di Windows Vista SP2, Windows 7 (RTM Build 7600 / SP1), 8.1, 10 (32-bit dan 64-bit), dan 11:** Termasuk Windows Vista SP2 dan Windows 7 RTM polos tanpa update SHA-2! Driver kernel (`x64` & `x86`, PE ceiling `6.0`) memakai *runtime NX opt-in* (`POOL_NX_OPTIN=1`) sehingga tetap aman di Vista SP2 / Windows 7 sambil mempertahankan proteksi memori NX penuh di Windows 8.1 / 10 / 11.
-- **ASIO Native (64-bit & 32-bit):** Mendukung DAW 64-bit maupun 32-bit (termasuk WOW64 di Windows 64-bit dan native 32-bit di Windows x86) — sudah dites stabil di **Pro Tools 10** & **ACID Pro 7** (Windows 7 32-bit), **Pro Tools 12.5**, **Nuendo 14**, **FL Studio**, **REAPER**, **Ableton Live**, dan **Adobe Audition** dengan *sample rate* `44.1 / 48 / 96 kHz` (hingga `192 kHz`) dan *buffer size* `64`–`2048` samples.
+- **ASIO Native (64-bit & 32-bit):** Mendukung DAW 64-bit maupun 32-bit (termasuk WOW64 di Windows 64-bit dan native 32-bit di Windows x86) — sudah dites stabil di **FL Studio 21** (Windows Vista SP2 x64), **Pro Tools 10** & **ACID Pro 7** (Windows 7 32-bit), **Pro Tools 12.5**, **Nuendo 14**, **REAPER**, **Ableton Live**, dan **Adobe Audition** dengan *sample rate* `44.1 / 48 / 96 kHz` (hingga `192 kHz`) dan *buffer size* `64`–`2048` samples.
 - **Multi-Client Audio (DAW & Suara Windows Bunyi Barengan):** Buka DAW sambil memutar referensi di YouTube, Spotify, atau mengecek sampel di Explorer tanpa rebutan *soundcard* — meskipun *sample rate* Windows dan DAW berbeda.
 - **Control Panel di System Tray (`ds_orca_panel.exe`, native x64 & x86):**
   - 5 tab rapi bergaya utility audio profesional: **Status**, **Buffer Settings**, **Volume**, **Info**, dan **About**.
@@ -44,7 +44,7 @@ Proyek ini menghadirkan driver Windows native lengkap + ASIO 2.3 + Control Panel
 
 ## Cara Install (Offline)
 
-> **Catatan Penting (Test-Signing):** Karena ini driver *open-source* komunitas gratis (bukan driver komersial bertanda tangan berbayar Microsoft/WHQL), **Windows 64-bit** perlu mengaktifkan **Test-Signing Mode** dulu agar mau memuat driver. *(Pada Windows 7 32-bit umumnya tidak mewajibkan KMCS x64, namun tetap jalankan `install.bat` sebagai Administrator agar sertifikat SHA-1 & SHA-256 terpasang rapi tanpa prompt).*
+> **Catatan Penting (Test-Signing):** Karena ini driver *open-source* komunitas gratis (bukan driver komersial bertanda tangan berbayar Microsoft/WHQL), **Windows 64-bit** perlu mengaktifkan **Test-Signing Mode** dulu agar mau memuat driver. *(Pada Windows Vista / 7 32-bit umumnya tidak mewajibkan KMCS x64, namun tetap jalankan `install.bat` sebagai Administrator agar sertifikat SHA-1 & SHA-256 terpasang rapi tanpa prompt).*
 
 1. *(Khusus Windows 64-bit)* Buka **Command Prompt (Run as Administrator)**, jalankan perintah berikut (PC akan *restart* sekali):
    ```cmd
@@ -63,8 +63,8 @@ Klik kanan **`uninstall.bat`** → **Run as Administrator**. Script akan menutup
 
 ## Tips Stabilitas & Workarounds
 
-- **Pengguna Windows 7 (Port USB 2.0 vs USB 3.0):**
-  - Windows 7 tidak memiliki driver USB 3.0 (xHCI) bawaan dan bergantung pada driver vendor pihak ketiga (Intel/AMD/ASMedia/Renesas) yang kualitas transfer *isochronous*-nya bervariasi. Jika mengalami *jitter* atau putus-putus di port USB 3.0, coba pindahkan ke port **USB 2.0 (EHCI)** atau aktifkan **Safe Mode**.
+- **Pengguna Windows Vista & Windows 7 (Port USB 2.0 vs USB 3.0):**
+  - Windows Vista dan Windows 7 belum memiliki dukungan resmi/driver USB 3.0 (xHCI) bawaan dan bergantung pada driver vendor pihak ketiga (Intel/AMD/ASMedia/Renesas) yang kualitas transfer *isochronous*-nya bervariasi. Jika mengalami *jitter* atau putus-putus di port USB 3.0, coba pindahkan ke port **USB 2.0 (EHCI)** atau aktifkan **Safe Mode**.
 - **Pengguna CPU Chiplet / Hybrid (AMD Ryzen & Intel Core Ultra series):**
   - Aktifkan **Safe Mode** di tab *Buffer Settings* (atau lewat klik kanan ikon Control Panel di taskbar) jika suara terasa putus-putus atau *kresek*.
   - Sebagai saran tambahan, coba matikan fitur **Hyper-Threading / SMT** di BIOS/UEFI — terutama pada prosesor yang memisahkan *Performance Core* (P-core) dan *Efficiency Core* (E-core).
